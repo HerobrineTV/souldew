@@ -35,7 +35,7 @@ export const DEFAULT_RULES = {
   failKillsPair: true,
   autoAssign: true,
   autoDeath: true,
-  // a partner's Pokémon died: the player's linked one goes into the PC by itself (shared/live/autobox.mjs) – in every
+  // a Pokémon died: it and the ones linked to it go into the PC by themselves (shared/live/autobox.mjs) – in every
   // player's game that can; an app from before it, or another game, does nothing with this rule
   autoBox: true,
   sounds: true,

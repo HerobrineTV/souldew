@@ -1,19 +1,19 @@
-// Auto-box (shared/live/autobox.mjs): a partner's Pokémon died, so this player's linked one goes into the PC. Here: who has
-// to go, and when it is tried. Whether it happens is a rule of the run (`autoBox`, shared/rules.mjs: the host's, on by
+// Auto-box (shared/live/autobox.mjs): a Pokémon died – the player's own, or a partner's this one is linked to – so it goes
+// into the PC. Here: who has to go, and when it is tried. Whether it happens is a rule of the run (`autoBox`, shared/rules.mjs: the host's, on by
 // default); each app does it in its own player's game only.
 import { boxMon, canAutoBox, onField } from '/shared/live/autobox.mjs';
 import { encounter, slotsOf, isTogether, logLine, msg, rules } from './run.mjs';
 
 /**
- * The player's Pokémon in the team (`keys`) whose group died because of a partner's: [{ area, key, species, nickname,
- * by }]. Their own fallen Pokémon stay where they are – that death they saw themselves.
+ * The player's Pokémon in the team (`keys`) whose group is dead: [{ area, key, species, nickname, by }] – `by`: whose
+ * Pokémon fell, the player's own or a partner's.
  */
 export function boxDue(doc, manifest, me, keys) {
   if (!doc || !manifest || isTogether(manifest) || slotsOf(manifest).length < 2 || doc.get('run:status', null)) return [];
   const team = new Set(keys);
   const out = [];
   for (const [area, p] of Object.entries(doc.scan('pair:'))) {
-    if (p?.state !== 'dead' || !p.by || p.by === me || !slotsOf(manifest).includes(p.by)) continue;
+    if (p?.state !== 'dead' || !p.by || !slotsOf(manifest).includes(p.by)) continue;
     const e = encounter(doc, area, me);
     if (e?.outcome === 'caught' && e.key && team.has(e.key)) out.push({ area, key: e.key, species: e.species, nickname: e.nickname || null, by: p.by });
   }
@@ -53,7 +53,9 @@ export class AutoBoxer {
       if (r.ok) {
         delete o.state.box5; // (the reader keeps the PC for a moment: the Pokémon would look gone until then)
         logLine(o.doc, o.manifest, { type: 'box', slot: o.me, area: due.area, species: due.species,
-          msg: msg('feed.autoBox', '{area}: {name} went into the PC – its partner died', { area: { area: due.area }, name: due.nickname || { species: due.species } }) });
+          msg: due.by === o.me
+            ? msg('feed.autoBoxOwn', '{area}: {name} died and went into the PC', { area: { area: due.area }, name: due.nickname || { species: due.species } })
+            : msg('feed.autoBox', '{area}: {name} went into the PC – its partner died', { area: { area: due.area }, name: due.nickname || { species: due.species } }) });
         return { boxed: due, box: r.box, slot: r.slot };
       }
       const id = `${r.why}:${due.key}`;

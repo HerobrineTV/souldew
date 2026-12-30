@@ -479,7 +479,7 @@ test('every change of the host goes to the log, in clear words', () => {
     'rule p1 turned off “Check level caps” for everyone',
     'rule p1 turned off “Enter new catches automatically” for everyone',
     'rule p1 turned off “Gifts between us” for everyone',
-    'rule p1 turned off “Put a linked Pokémon into the PC when its partner dies” for everyone',
+    'rule p1 turned off “Put dead Pokémon and those linked to them into the PC” for everyone',
     'rule p1 turned off “Shiny clause: shinies may always be caught and stay unlinked” for everyone',
     'rule p1 turned off “Trades between us (link)” for everyone',
     'rule p1 turned on “Allow importing a save file” for everyone',

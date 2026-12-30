@@ -9,7 +9,7 @@
 import { Track, unpackState, Follower, followerHidden, DIR, chainReaders, rangeReader, APress, PictureClock, pixelSnapper, StepGate } from '/shared/world.mjs';
 import { edgeArrow } from '/shared/together.mjs';
 import {
-  dsWorldTable, dsPointers, dsWatchRanges, dsReadFrame, Displayed, DisplayedByFrame, billboard, project, dsPlayer, dsDrawable, dsMapKey,
+  dsWorldTable, dsPointers, dsWatchRanges, dsReadFrame, Displayed, DisplayedByFrame, WarpEvents, HeldPicture, pictureLight, pictureSpan, pictureWindows, fadeLeft, billboard, project, dsPlayer, dsDrawable, dsMapKey,
   dsFacedPartner, dsAvatarSheets, ds5AvatarSheets, ds5DataLocation, ds5Zones, dsAvatarFrame, dsFollowerFrame, findFollowerTable, btxSheet,
   findIconPalettes, dsMonIcon, measureTint, depthAt, parseDepth, depthMask, depthRects, depthPixel, DS_SCREEN, DS_TILE,
 } from '/shared/worldds.mjs';
@@ -277,6 +277,94 @@ function worldDs(host, t, gfx, saveLocation = () => null) {
         at: Object.fromEntries(Object.entries(drawnDebug).map(([k, d]) => [k, [d.x, d.y, d.frame, ...(d.w || [])]])) });
     }
   }
+  // Going through a door (Gen 5): the game calls that an event like a message, and for its three seconds everybody was
+  // gone – from the step into the door until you can walk again. They stay: drawn as before while the old map is there,
+  // held (and brought closer with it) while the game shows its last picture, and drawn in the new place as soon as it
+  // has faded in: the picture stands still, or your own figure is found in it.
+  const OTHER_MS = 200;
+  const HOLD_MS = 6000;
+  const warps = new WarpEvents(t.warpEvent || 0);
+  let door = null; // { step: 'leave' | 'hold' | 'arrive', map, at, held?, seen? }
+  // Any other event – a talk, a scene of the game – leaves everybody where they are: behind the game's text windows, and
+  // gone with the picture when it fades. (Gen 5: elsewhere the windows weren't tried, an event hides them as before.)
+  let scene = null; // { span: the picture's when it began, left: how much a fade leaves, windows }
+  const cut = document.createElement('canvas');
+  cut.width = DS_SCREEN.w;
+  cut.height = DS_SCREEN.h;
+  const cutCtx = cut.getContext('2d');
+  function watchScene(fresh) {
+    if (t.gen !== 5 || !fresh) return;
+    const pic = host.picture?.();
+    if (!pic || door || !latest?.field || (!latest.task && dsDrawable(shown))) {
+      // (between two maps of one scene there is no field: the picture before it still counts)
+      if (latest?.field || door) scene = null;
+      return;
+    }
+    const span = pictureSpan(pic);
+    scene ??= { span, left: 1, windows: null };
+    scene.left = fadeLeft(scene.span, span);
+    scene.windows = pictureWindows(pic);
+    if (!scene.windows) return;
+    const img = cutCtx.createImageData(DS_SCREEN.w, DS_SCREEN.h);
+    scene.windows.mask.forEach((v, i) => { img.data[i * 4 + 3] = v * 255; });
+    cutCtx.putImageData(img, 0, 0);
+  }
+  const underWindow = (x, y) => !!scene?.windows?.rects.some(([rx, ry, w, h]) => x > rx - 8 && x < rx + w + 8 && y > ry && y < ry + h + 12);
+  function passDoor(fresh) {
+    if (t.gen !== 5 || !fresh) return;
+    const now = performance.now();
+    const r = latest;
+    const warp = warps.feed(r);
+    if (!door) {
+      if (r?.field && r.task && warp && r.event === warp && opacity) door = { step: 'leave', map: r.map, at: now, light: host.picture?.() ? pictureLight(host.picture()) : 0 };
+      return;
+    }
+    // (the picture is three frames behind: over once that one is free, too)
+    if ((r?.field && !r.task && dsDrawable(shown)) || now - door.at > HOLD_MS * 2) return endDoor();
+    // (the mirror still had the last door's event for a moment: a message after all – one reading alone says nothing,
+    // it may have been made while the game changed its events)
+    door.other = r?.field && r.event && r.event !== warp ? door.other ?? now : null;
+    if (door.step === 'leave' && door.other !== null && now - door.other > OTHER_MS) return endDoor();
+    if (door.step === 'leave') {
+      const pic = host.picture?.();
+      const dark = !pic || pictureLight(pic) < door.light * 0.7; // (out of a house it goes black at once)
+      if (dark) door = { ...door, step: 'arrive', at: now };
+      else if (!r?.field || r.map !== door.map) door = opacity ? { ...door, step: 'hold', at: now, held: new HeldPicture(pic) } : { ...door, step: 'arrive', at: now };
+    } else if (door.step === 'hold') {
+      const pic = host.picture?.();
+      const m = pic && now - door.at < HOLD_MS ? door.held.feed(pic) : null;
+      if (!m) {
+        zoomLayer(1);
+        door = { ...door, step: 'arrive', at: now, held: null };
+      } else zoomLayer(m.scale);
+    }
+    if (door.step === 'arrive' && !door.seen && r?.field && shown?.field && shown.map === r.map && r.map !== door.map) {
+      const me = dsPlayer(t, shown);
+      const pic = host.picture?.();
+      if (me && pic && now - (door.lookedAt ?? 0) > 90) {
+        door.lookedAt = now;
+        door.seen = pictureLight(pic) > 16 && (!!door.last?.still(pic) || relight(me));
+        door.last = new HeldPicture(pic);
+      }
+    }
+  }
+  function endDoor() {
+    door = null;
+    zoomLayer(1);
+  }
+  /** The layer as much closer as the picture under it – cut at the picture's edge. */
+  function zoomLayer(k) {
+    layer.style.transform = k === 1 ? '' : `scale(${k})`;
+    layer.style.clipPath = k === 1 ? '' : `inset(${(1 - 1 / k) * 50}%)`;
+  }
+  /** Can the partners be drawn over this reading: free to walk, in an event, or on the way through a door (above). */
+  function drawable(r) {
+    if (dsDrawable(r)) return true;
+    if (t.gen !== 5 || !r?.field || !r.running || !r.parent || r.child) return false;
+    if (door) return door.step === 'leave' ? r.map === door.map : door.step === 'arrive' && !!door.seen;
+    return true;
+  }
+
   function draw(now, fresh) {
     if (!(++ticks % 30)) rewatch();
     if (fresh) {
@@ -287,16 +375,19 @@ function worldDs(host, t, gfx, saveLocation = () => null) {
       // (the pointers moved – a new map: watch the new ones right away)
       if (latest && latest.field === false && ptr) rewatch();
     }
+    passDoor(fresh);
+    watchScene(fresh);
     check(performance.now());
     if (now - lastState >= STATE_MS - 4) { // (on the pictures' clock: every 4th picture)
       lastState = now;
       sendState();
     }
     const rect = placeLayer();
-    const can = cfg.enabled && trust.ok && dsDrawable(shown) && dsDrawable(latest);
+    if (door?.step === 'hold' && rect && active() && host.ready()) return; // (what was drawn last stays, with its picture)
+    const can = cfg.enabled && trust.ok && drawable(shown) && drawable(latest);
     const m = shown;
     const me = dsPlayer(t, shown);
-    if (fresh && can && me && now - tintAt > 400) relight(me);
+    if (fresh && can && me && now - tintAt > 400 && (!scene || scene.left === 1)) relight(me);
     const key = me ? me.map : -1;
     const partT = gate.at(now, fresh, me?.x, me?.y, me?.map);
     // the partners where the picture is now; their followers walk on even while nothing is drawn
@@ -304,12 +395,12 @@ function worldDs(host, t, gfx, saveLocation = () => null) {
     for (const [slot, tr] of tracks) {
       const s0 = tr.sample(partT);
       // (a partner in a battle stays where it began, with a ⚔ – their follower is in the battle with them)
-      const s = standIn(s0, tr, null, !!tg.battles[slot]);
+      const s = standIn(s0, tr, null, !!tg.battles[slot], partT);
       const here = !!s && !s.hidden && s.fam === t.fam && s.map === key;
       list.push({ slot, s, here });
-      followTrail(slot, s0, !!s0 && !s0.hidden && s0.fam === t.fam && s0.map === key);
+      followTrail(slot, s, here);
     }
-    const ownOn = cfg.follow && cfg.lead && t.followers !== 'overworld' && trust.ok && me && !followerHidden(me) && dsDrawable(shown);
+    const ownOn = cfg.follow && cfg.lead && t.followers !== 'overworld' && trust.ok && me && !followerHidden(me) && drawable(shown);
     const own = ownOn ? ownFollower.update(`L${key}`, me.x, me.y, me.facing) : null;
     if (!own) ownFollower.trail = [];
     shownAt.clear();
@@ -321,7 +412,7 @@ function worldDs(host, t, gfx, saveLocation = () => null) {
       for (const el of ui.tags.values()) el.style.opacity = '0';
       return;
     }
-    const target = trust.ok && dsDrawable(shown) && dsDrawable(latest) ? 1 : 0;
+    const target = trust.ok && drawable(shown) && drawable(latest) ? Math.round((scene?.left ?? 1) * 100) / 100 : 0;
     if (target !== opacity) {
       opacity = target;
       canvas.style.opacity = String(opacity);
@@ -342,7 +433,7 @@ function worldDs(host, t, gfx, saveLocation = () => null) {
         if (f && !f.hidden && fs && !followerHidden(p.s)) addFollower(sprites, p.slot, f, fs, leads.get(p.slot), p.s.h ?? me?.h ?? 0);
       }
     }
-    if (own && !own.hidden && dsDrawable(shown)) {
+    if (own && !own.hidden && drawable(shown)) {
       const fs = followerFor(cfg.lead);
       if (fs) addFollower(sprites, cfg.me, own, fs, cfg.lead, me.h);
     }
@@ -380,7 +471,7 @@ function worldDs(host, t, gfx, saveLocation = () => null) {
       const el = ui.tagFor(p.slot);
       if (!el) continue;
       const sp = sprites.find((x) => x.type === 'partner' && x.slot === p.slot);
-      const vis = !!sp && can;
+      const vis = !!sp && can && target > 0.5 && !underWindow(sp.bb.cx, sp.bb.y + sp.sheet.top * sp.bb.k);
       el.style.opacity = vis ? '1' : '0';
       el.style.pointerEvents = vis ? 'auto' : 'none';
       if (!vis) continue;
@@ -402,6 +493,12 @@ function worldDs(host, t, gfx, saveLocation = () => null) {
     if (can && mine && now < mine.until && localBb) {
       const head = localBb.y + sheetFor(me.kind, me.gender).top * localBb.k;
       drawBubble(ctx, localBb.cx, head - 1, cfg.players[cfg.me]?.color || '#fff', now - mine.start, mine.art, !!mine.lose && now - mine.start > 500);
+    }
+    if (scene?.windows) {
+      ctx.save();
+      ctx.globalCompositeOperation = 'destination-out';
+      ctx.drawImage(cut, 0, 0);
+      ctx.restore();
     }
     // a partner's "come here": an arrow at the edge toward them (or over the spot when it's on the picture)
     tgDrawn = { ping: can && cfg.enabled && tg.ping ? drawPing(tg.ping, me, now) : null, tombs: sprites.filter((x) => x.type === 'tomb').map((x) => x.id),
@@ -479,7 +576,7 @@ function worldDs(host, t, gfx, saveLocation = () => null) {
   function relight(me) {
     tintAt = performance.now();
     const pic = host.picture?.();
-    if (!pic || me.x !== me.tx * DS_TILE + DS_TILE / 2 || me.y !== me.ty * DS_TILE + DS_TILE / 2) return;
+    if (!pic || me.x !== me.tx * DS_TILE + DS_TILE / 2 || me.y !== me.ty * DS_TILE + DS_TILE / 2) return false;
     // your own sprite, standing – or (HGSS) the Pokémon the game walks behind you, where it covers you
     const sheet = sheetFor(me.kind, me.gender);
     if (t.gen === 5) bringNear(me, sheet);
@@ -499,11 +596,13 @@ function worldDs(host, t, gfx, saveLocation = () => null) {
       }
       const r = measureTint(pic, tr.sheet.frames[tr.i], Math.round(bb.x), Math.round(bb.y), keep, { haze: t.gen === 5 });
       tintErr = r ? Math.round(r.err * 10) / 10 : null;
-      if (!r || r.err > 10) continue;
+      // (a black picture fits every sprite: that's a fade, not the light)
+      if (!r || r.err > 10 || (door && Math.max(...r.tint) < 0.35)) continue;
       tint = tint.map((v, k) => Math.round((v * 0.5 + r.tint[k] * 0.5) * 100) / 100);
       lift = lift.map((v, k) => Math.round((v + r.lift[k]) * 5) / 10);
-      return;
+      return true;
     }
+    return false;
   }
 
   /**
@@ -636,7 +735,7 @@ function worldDs(host, t, gfx, saveLocation = () => null) {
   function followTrail(slot, s, here) {
     const lead = leads.get(slot);
     let f = followers.get(slot);
-    if (!lead || !s || !here || followerHidden(s)) {
+    if (!lead || !s || !here || s.battling || followerHidden(s)) {
       if (f) f.last = null;
       if (f && (!s || s.hidden || !here)) followers.delete(slot);
       return;
@@ -696,7 +795,7 @@ function worldDs(host, t, gfx, saveLocation = () => null) {
     const now = performance.now();
     const key = dsMapKey(latest);
     tryMenu([...tracks].map(([slot, tr]) => {
-      const s = standIn(tr.sample(now), tr, null, !!tg.battles[slot]);
+      const s = standIn(tr.sample(now), tr, null, !!tg.battles[slot], now);
       return { slot, s, here: !!s && !s.hidden && s.fam === t.fam && s.map === key };
     }));
   }
@@ -848,7 +947,7 @@ function worldDs(host, t, gfx, saveLocation = () => null) {
         supported: true, game: t.id, gen: t.gen, trust: { state: trust.state, samples: trust.samples, last: checkLast }, enabled: cfg.enabled, follow: cfg.follow, lead: cfg.lead, drawable: dsDrawable(shown), perFrame: !!watched?.bytes,
         local: me, ownFollower: latest?.follow?.active ? { tx: latest.follow.x >> 4, ty: latest.follow.z >> 4 } : null, shownLocal: dsPlayer(t, shown), map: latest ? dsMapKey(latest) : null, field: latest ? { field: latest.field, task: latest.task, running: latest.running, parent: latest.parent, child: latest.child, fc: latest.fc } : null,
         awayLog, lastA, aPress: { held: aPress.held, at: aPress.at, direct: aPress.direct }, ptr, watching: watched ? { ranges: watched.ranges.length, total: watched.total, bytes: !!watched.bytes } : null,
-        followerKind: gfx.followers?.kind || null, drawn: drawnDebug, tint, lift, tintErr, ...ui.debug(),
+        followerKind: gfx.followers?.kind || null, drawn: drawnDebug, tint, lift, tintErr, door: door && { step: door.step, map: door.map, seen: !!door.seen }, scene: scene && { left: scene.left, windows: scene.windows?.rects || [] }, event: latest?.event, ...ui.debug(),
         depth: depthNow ? { wbuffer: depthNow.wbuffer, rects: depthNow.rects.map((r) => [r.x, r.y, r.w, r.h]), hidden: depthCost.hidden, msPerPicture: depthCost.n ? Math.round((depthCost.ms / depthCost.n) * 1000) / 1000 : null } : null,
         together: tgDrawn,
         followers: Object.fromEntries(Object.entries(drawnDebug).filter(([k]) => k.startsWith('f:')).map(([k, v]) => [k.slice(2), v])),

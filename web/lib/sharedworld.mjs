@@ -248,8 +248,9 @@ export class SharedWorld {
     // was dropped – the gaps were 66 or 133 ms at random, and the partners' delay jumped between them)
     if (s && diff && now < this.beat - SEND.minMs * 0.25) return;
     // standing hidden (a battle, a menu screen): one message says so, then quiet but for the heartbeat
-    // (who follows me and my map's size: when they change, and with the heartbeat for whoever came later)
-    const ext = packExt({ follower: this.gameLead || this.lead || null, size: this.size });
+    // (who follows me, my map's size and – off the overworld – where I stood: when they change, and with the heartbeat
+    // for whoever came later)
+    const ext = packExt({ follower: this.gameLead || this.lead || null, size: this.size, stand: st.hidden ? this.shown?.st : null });
     const ek = JSON.stringify(ext);
     const extDue = ek !== this.extKey || now - this.extAt >= SEND.idleMs;
     const at = now - age; // (the moment the game showed this state)

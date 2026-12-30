@@ -3038,6 +3038,7 @@
    "world": {
     "family": "b2w2",
     "gameSystem": "0x0223B2C0",
+    "warpEvent": "0x0217D319",
     "g3dGlb": "0x02143A4C",
     "billboardFoot": 1.5,
     "billboardSize": 0.9,

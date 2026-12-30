@@ -29,6 +29,21 @@
 - **See each other in Black 2 and White 2:** "Show partners in my game" now works there too – your partners walk through
   your game with their name and their Pokémon behind them, outdoors and in houses; walk up and press A for the menu. For
   the English versions; tried in White 2, not yet in Black 2. Everyone needs this version of souldew.
+- **Missed encounters know their area in Black/White and Black 2/White 2:** the question after a wild Pokémon got away
+  now has the area of the battle chosen already – also where nobody has caught anything yet. Until now it had to be typed
+  in there, and two players typing "Route 20" got two areas that never linked.
+- **Partners stand still in fast-forward (DS games):** while you ran at high speed, partners who stood somewhere slid
+  over the ground with the picture. They stay on their spot now.
+- **Partners stay when you walk into the next area (Black 2 and White 2):** a few seconds after you walked from a town
+  onto a route without a door in between, all partners and Pokémon were gone until the next door or battle.
+- **… and through a door:** partners and Pokémon vanished for about three seconds from the step into the door on. They
+  stay as long as the old place is in the picture and are there as soon as the new one is.
+- **Partners stay in talks and scenes (Black 2 and White 2):** while you talk to somebody or a scene of the game plays,
+  your partners and the Pokémon stay where they are – behind the text windows, and gone when the picture fades.
+- **Auto-box takes your own dead, too:** a Pokémon of yours that fell goes into the PC after the battle, not only the one
+  linked to it.
+- **Partners in a battle stay in sight:** they stand where the battle began from its first moment until they are back,
+  however long it takes – also for someone who arrives only then.
 - **Partners no longer stay invisible** in the DS games after the picture was away for a moment (only their names came
   back).
 

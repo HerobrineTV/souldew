@@ -1,5 +1,5 @@
-// Auto-box: when a partner's Pokémon died, the player's own linked Pokémon goes into the PC by itself (the switch is in
-// the run's rules, `autoBox`; who has to go: web/lib/autobox.mjs). This is the part that
+// Auto-box: a dead Pokémon – fallen itself, or linked to a partner's that fell – goes into the PC by itself (the switch is
+// in the run's rules, `autoBox`; who has to go: web/lib/autobox.mjs). This is the part that
 // changes the game's memory, and it does what the PC does: the Pokémon's 136 stored bytes into the first empty box slot,
 // the team moved up, the count one less.
 //

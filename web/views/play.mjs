@@ -8,7 +8,7 @@ import { t, ago } from '../lib/i18n.mjs';
 import { api } from '../lib/api.mjs';
 import { serverErrorText } from '../lib/errors.mjs';
 import { gameById, gameTitle, speciesName, hackById, itemName, moveName, pokeapi } from '../lib/data.mjs';
-import { players as getPlayers, live, othersOf, runMode, runSection, runStateId, isTogether, togetherGames, missedQuestion, openAreas, markMissed, locationChoices, areaForCatch, genOfRun, profileOf, rules as getRules, logCheat, logWagerPaid, slotsOf, levelCap, pairState, areaName, dupeOf, areaForPlace, encounter, beforeBalls } from '../lib/run.mjs';
+import { players as getPlayers, live, othersOf, runMode, runSection, runStateId, isTogether, togetherGames, missedQuestion, missedChoices, stillChosen, areaNamed, markMissed, areaForCatch, genOfRun, profileOf, rules as getRules, logCheat, logWagerPaid, slotsOf, levelCap, pairState, areaName, dupeOf, areaForPlace, encounter, beforeBalls } from '../lib/run.mjs';
 import { findEntry, readLiveParty, readLiveBattle, playerBattle, withBattleHp, confirmFaints, inBattleFlag, LiveTables, expandedEntry, battleEndUnsure, gameLang } from '/shared/live/parse.mjs';
 import { systemGeneration } from '/shared/romid.mjs';
 import { ctrInstallOnly } from '/shared/ctr.mjs';
@@ -1325,7 +1325,7 @@ export function GameSession({ session, mode }) {
         diag('selfcheck', { status: r.status, why: r.why });
         setConf(lc.confidence(fc?.status() || null));
       };
-      // a partner's Pokémon died: the linked one goes into the PC (web/lib/autobox.mjs) – at most one at a time, only in
+      // a Pokémon died, or a partner's it is linked to: it goes into the PC (web/lib/autobox.mjs) – at most one at a time, only in
       // the player's own game, and only once the game stands still on the field
       const boxer = new AutoBoxer();
       const autoBox = (ent, e, party) => {
@@ -1335,7 +1335,9 @@ export function GameSession({ session, mode }) {
           const { due } = r;
           diag('live', { type: 'autoBox', why: r.why || r.failed || 'ok', ...(r.boxed ? { box: r.box, slot: r.slot } : {}) });
           const mon = (due || r.boxed).nickname || speciesName((due || r.boxed).species);
-          if (r.boxed) toast({ kind: 'info', title: t('autobox.done', '{name} is in the PC', { name: mon }), text: t('autobox.doneText', 'Its partner died – souldew put it into box {n}.', { n: r.box + 1 }) });
+          if (r.boxed) toast({ kind: 'info', title: t('autobox.done', '{name} is in the PC', { name: mon }), text: r.boxed.by === nowRef.current.me
+            ? t('autobox.ownText', 'It died – souldew put it into box {n}.', { n: r.box + 1 })
+            : t('autobox.doneText', 'Its partner died – souldew put it into box {n}.', { n: r.box + 1 }) });
           else if (r.why === 'last') toast({ kind: 'warn', title: t('autobox.last', '{name} stays in your team for now', { name: mon }), text: t('autobox.lastText', 'It’s your last Pokémon that can fight. As soon as another one is with you, it goes into the PC.') });
           else if (r.why === 'full') toast({ kind: 'warn', title: t('autobox.full', 'No room in the PC for {name}', { name: mon }), text: t('autobox.fullText', 'All boxes are full.') });
         }, (err) => diag('live', { type: 'autoBox', why: String(err?.message || err) }));
@@ -2618,25 +2620,28 @@ ${!target.link && html`          ${btn(paused ? 'resume' : 'pause', t('keys.paus
 function MissedPrompt({ missed, here, onDone, onCaught, onManual }) {
   const { doc, manifest, me, runData } = useApp();
   const gen = genOfRun(manifest, runData);
-  const areas = doc && manifest ? openAreas(doc, manifest, me).filter((a) => a.key !== 'starter') : [];
-  const known = new Set(doc ? Object.keys(doc.scan('area:')) : []);
-  const places = manifest ? locationChoices(manifest, gen).filter((l) => !known.has(`m${gen}-${l.id}`)) : []; // table order = roughly the order you travel
+  // where the place sign says the battle was, when that's still open – otherwise the first open area
+  const choices = doc && manifest ? missedChoices(doc, manifest, gen, me, here) : { areas: [], places: [], pick: null };
+  const { areas, places, pick } = choices;
   const own = !profileOf(manifest).curated;
-  // where the place sign says the player is, when that's still open – otherwise the first open area
-  const hereKey = here ? areaOfHere(doc, manifest, gen, here) : null;
-  const atHere = hereKey && areas.some((a) => a.key === hereKey) ? hereKey : here && places.some((l) => l.id === here.id) ? `loc:${here.id}` : null;
-  const [area, setArea] = useState(atHere || areas[0]?.key || (places[0] ? `loc:${places[0].id}` : own ? 'new' : ''));
+  const [chosen, setArea] = useState(pick || (own ? 'new' : ''));
+  const area = stillChosen(chosen, choices, gen) || (own ? 'new' : '');
   const [name, setName] = useState('');
   const [looking, setLooking] = useState(false); // "I caught it": souldew is looking in the game
   if (!areas.length && !places.length && !own) return null;
   // the area chosen → [its key, made just now] (a place of the game and a name of your own become an area)
   const areaKey = () => {
     if (area.startsWith('loc:')) {
-      const had = !!doc.get(`area:${areaForCatch(doc, manifest, gen, +area.slice(4), { create: false })}`, null);
-      const key = areaForCatch(doc, manifest, gen, +area.slice(4));
+      // (the place of the battle under the sign's name – a game souldew has no names for has only that one)
+      const id = +area.slice(4);
+      const find = (create) => (area === pick && here ? areaForPlace(doc, manifest, gen, here, { create }) : areaForCatch(doc, manifest, gen, id, { create }));
+      const had = !!doc.get(`area:${find(false)}`, null);
+      const key = find(true);
       return [key, !had && !!doc.get(`area:${key}`, null)];
     }
     if (area !== 'new') return [area, false];
+    const had = areaNamed(doc, manifest, name); // (a partner's of the same name: the same place)
+    if (had && !encounter(doc, had, me)) return [had, false];
     const key = `custom-${Date.now().toString(36)}`;
     doc.set(`area:${key}`, { name: name.trim(), order: Date.now() });
     return [key, true];

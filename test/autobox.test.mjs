@@ -130,7 +130,7 @@ test('who has to go: linked to a partner’s dead Pokémon and in the team', () 
   assert.deepEqual(boxDue(doc, manifest, 'p1', [key(1), key(2)]).map((d) => [d.area, d.key, d.by]), [['m5-124', key(2), 'p2']]);
   assert.deepEqual(boxDue(doc, manifest, 'p1', [key(1)]), [], 'in the PC already');
   doc.set('pair:m5-124', { state: 'dead', by: 'p1' });
-  assert.deepEqual(boxDue(doc, manifest, 'p1', [key(2)]), [], 'the player’s own death');
+  assert.deepEqual(boxDue(doc, manifest, 'p1', [key(1), key(2)]).map((d) => [d.key, d.by]), [[key(2), 'p1']], 'the player’s own death');
   doc.set('pair:m5-124', { state: 'dead', by: 'p2' });
   doc.set('run:status', { state: 'failed' });
   assert.deepEqual(boxDue(doc, manifest, 'p1', [key(2)]), [], 'the run is over');
@@ -171,6 +171,21 @@ test('in the live loop: waits for the field to stay free, then boxes and writes 
   const log = Object.values(doc.scan('feed:'));
   assert.deepEqual([log.length, log[0].type, log[0].slot, log[0].msg.key], [1, 'box', 'p1', 'feed.autoBox']);
   assert.equal(await at(20000), null, 'done');
+});
+
+test('the player’s own Pokémon fell: after the battle it goes into the PC, and the log says so', async () => {
+  const g = game([mon(1), mon(2, { hp: 0 })]);
+  const doc = run();
+  doc.set('pair:m5-124', { state: 'dead', by: 'p1' });
+  const b = new AutoBoxer();
+  const at = (now) => b.tick({ doc, manifest, me: 'p1', keys: g.team(), entry: ENTRY, state: { partyAddr: CORE }, io: g.io, now });
+  g.busy(1);
+  assert.equal(await at(1000), null, 'still in the battle');
+  g.busy(0);
+  await at(5000);
+  assert.equal((await at(9000)).boxed.by, 'p1');
+  assert.deepEqual(g.team(), [key(1)]);
+  assert.equal(Object.values(doc.scan('feed:'))[0].msg.key, 'feed.autoBoxOwn');
 });
 
 test('the last Pokémon that can battle: said once, tried again, done when another one is there', async () => {

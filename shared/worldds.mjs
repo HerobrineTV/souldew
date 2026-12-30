@@ -95,6 +95,7 @@ function ds5WorldTable(entry, w) {
     fam: DS_FAMILIES[w.family] || 0,
     gameSystem: hex(w.gameSystem),
     glb: hex(w.g3dGlb),
+    warpEvent: w.warpEvent ? hex(w.warpEvent) : 0, // (the event of a door or a way to another map; 0: learned, WarpEvents)
     off: {},
     mmodel: w.mmodel,
     sprites: w.sprites,
@@ -126,6 +127,210 @@ function ds5WatchRanges(t, ptr) {
   return r;
 }
 
+/**
+ * What kind of event holds the player: the address of its function. An event begins with its parent, then that; the game
+ * names the innermost (a door opening, a step, a fade), what it all belongs to is the outermost.
+ */
+function eventOf(read, task) {
+  let fn = 0;
+  for (let at = task, n = 0; inRam(at) && n < 8; n++) {
+    const e = read(at, 8);
+    if (!ok(e, 8)) return 0;
+    fn = u32(e, 4);
+    at = u32(e, 0);
+  }
+  return fn;
+}
+
+/**
+ * Which event is the way to another map, for the games whose table doesn't name it: the one that lasted while the map
+ * changed. A script can do that too – the event of a message is none, so one that ever ended on the map it began on
+ * never counts. `feed` with every reading → that event's function, or 0.
+ */
+export class WarpEvents {
+  constructor(known = 0) {
+    this.known = known;
+    this.warp = known;
+    this.plain = new Set();
+    this.now = null; // the event under way: { map, seen: event → how many readings named it }
+  }
+  feed(r) {
+    if (this.known || !r?.field) return this.warp;
+    if (r.task) {
+      this.now ??= { map: r.map, seen: new Map() };
+      if (r.event) this.now.seen.set(r.event, (this.now.seen.get(r.event) || 0) + 1);
+    } else if (this.now) {
+      const { map, seen } = this.now;
+      this.now = null;
+      // (the one named most: read while the game changes its events, a reading can name any of them)
+      const event = [...seen].sort((a, b) => b[1] - a[1])[0]?.[0];
+      if (!event) return this.warp;
+      if (map === r.map) {
+        this.plain.add(event);
+        if (this.warp === event) this.warp = 0;
+      } else if (!this.plain.has(event)) this.warp = event;
+    }
+    return this.warp;
+  }
+}
+
+/** How bright a picture's top screen is on the whole (0–255), from a few hundred of its pixels: it goes dark at some doors. */
+export function pictureLight({ w, fmt, px }) {
+  let sum = 0;
+  let n = 0;
+  for (let y = 4; y < DS_SCREEN.h; y += 8) {
+    for (let x = 4; x < DS_SCREEN.w; x += 8, n++) {
+      const o = (y * w + x) * (fmt === 2 ? 2 : 4);
+      const v = px[o] | (px[o + 1] << 8);
+      sum += fmt === 2 ? (((v >> 11) & 31) * 2 + ((v >> 5) & 63) * 2 + (v & 31) * 2) * 1.02 : (px[o] + px[o + 1] * 2 + px[o + 2]) / 4;
+    }
+  }
+  return sum / n;
+}
+
+/** The darkest and the brightest of a picture's top screen, leaving out the last twentieth: what a fade moves, not a view. */
+export function pictureSpan({ w, fmt, px }) {
+  const v = [];
+  for (let y = 4; y < DS_SCREEN.h; y += 8) {
+    for (let x = 4; x < DS_SCREEN.w; x += 8) {
+      const o = (y * w + x) * (fmt === 2 ? 2 : 4);
+      const c = px[o] | (px[o + 1] << 8);
+      v.push(fmt === 2 ? (((c >> 11) & 31) * 2 + ((c >> 5) & 63) * 2 + (c & 31) * 2) * 1.02 : (px[o] + px[o + 1] * 2 + px[o + 2]) / 4);
+    }
+  }
+  v.sort((a, b) => a - b);
+  return { dark: v[Math.floor(v.length * 0.05)], bright: v[Math.floor(v.length * 0.95)] };
+}
+
+/** How much of the scene is left in a picture that fades to black or white, against its span before: 1 all … 0 none. */
+export function fadeLeft(before, now) {
+  const left = Math.min(now.bright / Math.max(1, before.bright), (255 - now.dark) / Math.max(1, 255 - before.dark));
+  return left >= 0.75 ? 1 : left <= 0.35 ? 0 : (left - 0.35) / 0.4;
+}
+
+/**
+ * The game's text windows on a picture's top screen: they lie over the 3D scene, and nothing of the DS's depth tells of
+ * them. A window is white, with many rows of the same long white edge; the point of a speech bubble hangs on it.
+ * → { rects: [[x, y, w, h]…], mask (1 per covered pixel) } or null without one.
+ */
+export function pictureWindows({ w: pw, fmt, px }) {
+  const { w, h } = DS_SCREEN;
+  const white = new Uint8Array(w * h);
+  for (let y = 0, i = 0; y < h; y++) {
+    for (let x = 0; x < w; x++, i++) {
+      if (fmt === 2) {
+        const o = (y * pw + x) * 2;
+        const v = px[o] | (px[o + 1] << 8);
+        white[i] = v >> 11 >= 30 && ((v >> 5) & 63) >= 59 && (v & 31) >= 30 ? 1 : 0;
+      } else {
+        const o = (y * pw + x) * 4;
+        white[i] = px[o] >= 239 && px[o + 1] >= 239 && px[o + 2] >= 239 ? 1 : 0;
+      }
+    }
+  }
+  // the rows that are white over a long stretch, gathered by where the stretch begins and ends
+  const found = [];
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      if (!white[y * w + x]) continue;
+      const from = x;
+      while (x < w && white[y * w + x]) x++;
+      if (x - from < 48) continue;
+      const g = found.find((f) => Math.abs(f.x0 - from) <= 3 && Math.abs(f.x1 - x) <= 3 && y - f.y1 <= 40);
+      if (g) Object.assign(g, { y1: y, rows: g.rows + 1, x0: Math.min(g.x0, from), x1: Math.max(g.x1, x) });
+      else found.push({ x0: from, x1: x, y0: y, y1: y, rows: 1 });
+    }
+  }
+  const boxes = found.filter((f) => f.rows >= 5 && f.y1 - f.y0 >= 10);
+  if (!boxes.length) return null;
+  const mask = new Uint8Array(w * h);
+  const cover = (x0, y0, x1, y1) => {
+    for (let y = Math.max(0, y0); y < Math.min(h, y1); y++) mask.fill(1, y * w + Math.max(0, x0), y * w + Math.min(w, x1));
+  };
+  const seen = new Uint8Array(w * h);
+  const todo = [];
+  for (const b of boxes) {
+    cover(b.x0 - 4, b.y0 - 4, b.x1 + 4, b.y1 + 5);
+    for (let y = b.y0; y <= b.y1; y++) for (let x = b.x0; x < b.x1; x++) if (white[y * w + x] && !seen[y * w + x]) (seen[y * w + x] = 1), todo.push(y * w + x);
+  }
+  while (todo.length) {
+    const i = todo.pop();
+    const x = i % w;
+    const y = (i - x) / w;
+    if (!boxes.some((b) => x >= b.x0 && x < b.x1 && y >= b.y0 && y <= b.y1)) cover(x - 1, y - 1, x + 2, y + 2);
+    for (const j of [x > 0 ? i - 1 : -1, x < w - 1 ? i + 1 : -1, i - w, i + w]) if (j >= 0 && j < w * h && white[j] && !seen[j]) (seen[j] = 1), todo.push(j);
+  }
+  return { rects: boxes.map((b) => [b.x0 - 4, b.y0 - 4, b.x1 - b.x0 + 8, b.y1 - b.y0 + 9]), mask };
+}
+
+/** The brightness of a picture's top screen (256×192), from the host's RGB565 (fmt 2) or BGRA. */
+function brightness(pic) {
+  const { w, fmt, px } = pic;
+  const out = new Uint8Array(DS_SCREEN.w * DS_SCREEN.h);
+  for (let y = 0, i = 0; y < DS_SCREEN.h; y++) {
+    for (let x = 0; x < DS_SCREEN.w; x++, i++) {
+      if (fmt === 2) {
+        const o = (y * w + x) * 2;
+        const v = px[o] | (px[o + 1] << 8);
+        out[i] = (((v >> 11) & 31) * 2 + ((v >> 5) & 63) * 2 + (v & 31) * 2) * 1.02;
+      } else {
+        const o = (y * w + x) * 4;
+        out[i] = (px[o] + px[o + 1] * 2 + px[o + 2]) / 4;
+      }
+    }
+  }
+  return out;
+}
+
+/**
+ * The picture of the place you leave, while the next map loads: Black 2 / White 2 keep showing the last one and move
+ * slowly closer to it, then the new place fades in. `feed` says how much closer the picture is now than at `start`
+ * ({ scale }), or null once it is another picture (the fade began, the screen went dark).
+ */
+export class HeldPicture {
+  constructor(pic, { limit = 10 } = {}) {
+    this.limit = limit;
+    this.ref = brightness(pic);
+    this.base = 1; // how much closer `ref` is than the first picture
+    this.scale = 1; // … and the newest picture than `ref`
+  }
+  feed(pic) {
+    const now = brightness(pic);
+    let best = null;
+    for (let k = -1; k <= 4; k++) {
+      const s = this.scale + k * 0.005;
+      if (s < 0.995) continue;
+      const err = this.error(now, s);
+      if (!best || err < best.err) best = { s, err };
+    }
+    if (best.err > this.limit) return null;
+    this.scale = best.s;
+    const scale = this.base * best.s;
+    // (compared with a newer one from time to time: enlarged much, no picture matches itself any more)
+    if (best.s >= 1.04) Object.assign(this, { ref: now, base: scale, scale: 1 });
+    return { scale };
+  }
+  /** Is this picture still the very one of `start` – nothing fading, nothing moving on the whole? */
+  still(pic) {
+    return this.error(brightness(pic), 1) < 1.5;
+  }
+  error(now, s) {
+    const { w, h } = DS_SCREEN;
+    let sum = 0;
+    let n = 0;
+    for (let y = 6; y < h; y += 5) {
+      const ry = Math.round((y - h / 2) / s + h / 2);
+      for (let x = 6; x < w; x += 5) {
+        const rx = Math.round((x - w / 2) / s + w / 2);
+        if (rx < 0 || ry < 0 || rx >= w || ry >= h) continue;
+        sum += Math.abs(now[y * w + x] - this.ref[ry * w + rx]);
+        n++;
+      }
+    }
+    return n ? sum / n : Infinity;
+  }
+}
+
 function ds5ReadFrame(t, read, ptr) {
   const g = read(t.glb + 8, 0x74);
   const s = read(t.gameSystem, 0x24);
@@ -149,6 +354,7 @@ function ds5ReadFrame(t, read, ptr) {
     follow: null,
     field: true,
     task: u32(s, GS.event),
+    event: eventOf(read, u32(s, GS.event)),
     running: 1,
     parent: 1,
     child: 0,
@@ -315,17 +521,31 @@ export function dsReadFrame(t, read, ptr) {
  * The reading the picture on screen was drawn with. Feed every picture's reading in order; one snapshot is kept per
  * main-loop iteration (the first reading after the VBlank that follows the iteration's work – frameCounter ≥ 1 after
  * a 0 – updated by later readings of the same iteration when the game ran late), and the picture shows the one before
- * the newest (`lag` 1).
+ * the newest (`lag` 1). In fast-forward most frames come without a picture, so without a reading: the counter can't tell
+ * the iterations apart any more (read every 4th frame it is always 1). Then the frames' numbers do – that picture shows
+ * where things were two to three frames before (`FAST_LAG`), between the two readings around it (betweenReadings).
  */
+const FAST_LAG = 2.5;
 export class Displayed {
   constructor({ lag = 1, keep = 4 } = {}) {
     this.lag = lag;
     this.keep = keep;
-    this.q = [];
-    this.lastFc = null;
+    this.reset();
   }
-  feed(r) {
+  feed(r, frameNo = null) {
     if (!r) return this.shown;
+    if (r.fc) this.fast = null; // (an iteration still under way says nothing new)
+    if (r.fc && frameNo !== null) {
+      const was = this.read;
+      const gap = was ? frameNo - was.no : 0;
+      this.read = { r, no: frameNo };
+      if (gap > EVERY_FRAME) {
+        this.fast = betweenReadings(was.r, r, was.no, frameNo, frameNo - FAST_LAG);
+        this.q = [r]; // (back at normal speed it goes on from here)
+        this.lastFc = r.fc;
+        return this.shown;
+      }
+    }
     if (r.fc) {
       if (this.lastFc === 0 || !this.q.length) {
         this.q.push(r);
@@ -336,13 +556,39 @@ export class Displayed {
     return this.shown;
   }
   get shown() {
-    return this.q.length ? this.q[Math.max(0, this.q.length - 1 - this.lag)] : null;
+    return this.fast || (this.q.length ? this.q[Math.max(0, this.q.length - 1 - this.lag)] : null);
   }
   reset() {
     this.q = [];
     this.lastFc = null;
+    this.read = null; // the last reading and its frame's number
+    this.fast = null; // what a fast-forwarded picture shows
   }
 }
+
+// a turn of the field takes two frames: readings no further apart than that have every turn between them
+const EVERY_FRAME = 2;
+/**
+ * Where the field was at frame `no`, between reading `a` (frame `from`) and reading `b` (frame `to`): in fast-forward
+ * several steps lie between two readings, and a picture drawn with either of them had the camera up to a tile off – the
+ * partners slid over the ground with it. The camera follows the player in a straight line, so both are taken at the same
+ * share of the way. Another map, another field or a jump (a warp, Fly) has nothing in between: the one before counts.
+ */
+function betweenReadings(a, b, from, to, no) {
+  const k = (no - from) / (to - from);
+  if (!(k > 0)) return a;
+  if (k >= 1) return b;
+  const p = a.player;
+  const q = b.player;
+  if (!p || !q || a.field !== b.field || a.map !== b.map || Math.abs(q.x - p.x) + Math.abs(q.z - p.z) > STEP_MAX * (to - from)) return a;
+  const mix = (v, w) => v + (w - v) * k;
+  const pos = (v, w) => ({ x: mix(v.x, w.x), y: mix(v.y, w.y), z: mix(v.z, w.z) });
+  const near = k < 0.5 ? a : b;
+  const follow = a.follow && b.follow && Math.abs(b.follow.x - a.follow.x) + Math.abs(b.follow.z - a.follow.z) <= STEP_MAX * (to - from)
+    ? { ...near.follow, ...pos(a.follow, b.follow) } : near.follow;
+  return { ...near, C: a.C.map((v, i) => mix(v, b.C[i])), player: { ...near.player, ...pos(p, q) }, ...(follow === undefined ? {} : { follow }) };
+}
+const STEP_MAX = 8; // world units a frame – twice the fastest bike
 
 /**
  * The same for Black 2 / White 2, by the numbers of the frames: their picture shows a turn's camera and positions three
@@ -350,6 +596,7 @@ export class Displayed {
  * Two things pass through NNS_G3dGlb besides the field's matrices: another camera now and then – the field's has the
  * player near the middle of the picture –, and the projection its sprites are drawn with, the field's but for one number
  * (P[14]) that brings them nearer. The one furthest away of the two is the field's; whichever was read, it is used.
+ * In fast-forward several turns lie between two readings: the picture's is worked out from the two around it.
  */
 export class DisplayedByFrame {
   constructor({ lag = 3, keep = 6 } = {}) {
@@ -363,28 +610,63 @@ export class DisplayedByFrame {
     const no = frameNo ?? this.no + 1;
     if (no < this.no) this.q = []; // (a loaded state, a restart)
     this.no = no;
-    if (r.field && !cameraOnPlayer(r)) return this.shown;
+    if (r.field && !cameraOnPlayer(r)) {
+      // (in fast-forward the reading left out would be missed: the field's camera, moved along with the player)
+      const was = this.q.at(-1);
+      if (!this.wanders(r, was)) {
+        const C = was && no - was.till > EVERY_FRAME && cameraMoved(was.r, r, no - was.till);
+        if (!C) return this.shown;
+        r = { ...r, C, P: [...was.r.P] };
+      }
+    } else this.away = null;
     const lens = `${r.P[0]}:${r.P[5]}:${r.P[10]}`;
     const z = Math.max(this.field.get(lens) ?? -Infinity, r.P[14]);
     this.field.set(lens, z);
     r.P[14] = z;
     const last = this.q.at(-1);
-    if (!last || (!sameReading(last.r, r) && no - last.at > 1)) this.q.push({ r, at: no });
-    else last.r = r; // (the same turn: standing, or its work was still under way the frame before)
+    // (`at`: the frame a turn appeared in, `till`: the last one it was still there – standing it stays for long)
+    if (!last || (!sameReading(last.r, r) && no - last.at > 1)) this.q.push({ r, at: no, till: no });
+    else Object.assign(last, { r, till: no }); // (the same turn: standing, or its work was still under way the frame before)
     if (this.q.length > this.keep) this.q.shift();
     return this.shown;
   }
+  /**
+   * A scene of the game moves the camera off the player: that is the field's camera all the same, where it goes on from
+   * the last one, or – after a cut – says the same three times in a row (another camera of the picture shows up once).
+   */
+  wanders(r, was) {
+    const n = r.task && this.away && nearCamera(this.away.r, r) ? this.away.n + 1 : 1;
+    this.away = r.task ? { r, n } : null;
+    return !!r.task && ((!!was && was.r.field && nearCamera(was.r, r)) || n >= 3);
+  }
   get shown() {
-    for (let i = this.q.length - 1; i >= 0; i--) if (this.q[i].at <= this.no - this.lag) return this.q[i].r;
+    const no = this.no - this.lag;
+    for (let i = this.q.length - 1; i >= 0; i--) {
+      const a = this.q[i];
+      if (a.at > no) continue;
+      const b = this.q[i + 1];
+      return b && b.at - a.till > EVERY_FRAME ? betweenReadings(a.r, b.r, a.till, b.at, no) : a.r;
+    }
     return this.q[0]?.r ?? null;
   }
   reset() {
     this.q = [];
     this.no = 0;
+    this.away = null; // the newest reading with the camera off the player: { r, n in a row }
   }
 }
+/** Can the camera of `a` have become that of `b` a picture or two later: the same lens, turned and moved a little? */
+const nearCamera = (a, b) => [0, 5, 10].every((i) => Math.abs(a.P[i] - b.P[i]) < 0.01) && a.C.every((v, i) => Math.abs(v - b.C[i]) < (i < 9 ? 0.05 : 24));
 const sameReading = (a, b) => a.field === b.field && a.map === b.map && a.player?.x === b.player?.x && a.player?.y === b.player?.y && a.player?.z === b.player?.z
   && a.C.every((v, i) => v === b.C[i]) && a.P.every((v, i) => v === b.P[i]);
+/** The field's camera of reading `a` at the player's place in `b`, `frames` later – null across a map change or a jump. */
+function cameraMoved(a, b, frames) {
+  const p = a.player;
+  const q = b.player;
+  if (!p || !q || a.field !== b.field || a.map !== b.map || Math.abs(q.x - p.x) + Math.abs(q.z - p.z) > STEP_MAX * frames) return null;
+  const d = [q.x - p.x, q.y - p.y, q.z - p.z];
+  return a.C.map((v, i) => (i < 9 ? v : v - d[0] * a.C[i - 9] - d[1] * a.C[i - 6] - d[2] * a.C[i - 3]));
+}
 function cameraOnPlayer(r) {
   const p = project(r, r.player.x, r.player.y, r.player.z);
   return !!p && Math.abs(p.x - DS_SCREEN.w / 2) < 32 && Math.abs(p.y - DS_SCREEN.h / 2) < 48;
