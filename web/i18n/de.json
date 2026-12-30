@@ -6028,5 +6028,8 @@
   "map.miniClose": "Kleine Karte ausblenden",
   "map.miniNone": "Von diesem Ort gibt es keine Karte.",
   "map.miniOpen": "Kleine Karte hier",
-  "rules.sumAutoBox": "Verlinktes Pokémon in den PC"
+  "rules.sumAutoBox": "Verlinktes Pokémon in den PC",
+  "map.mateHere": "{name} ist hier",
+  "map.mateAt": "{name}: {place}",
+  "map.showMates": "Mitspieler"
 }

@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { registerHooks } from 'node:module';
 import { openAreaMap, mapList, mapState, regionMap, speciesCounts, drawMap, entrances, EVENT, HMS, LEVEL, TOP } from '../shared/areamap.mjs';
+import { packState } from '../shared/world.mjs';
 import { PICTURES } from '../shared/mappictures.mjs';
 import { readModel } from '../shared/nsbmd.mjs';
 import { readMapState, canFollowMap } from '../shared/live/mapstate.mjs';
@@ -21,7 +22,7 @@ registerHooks({
   },
 });
 const { areaMapFor, stateInput } = await import('../server/lib/areamap.mjs');
-const { withMet, metAt, encounterAt, shownSpot, pictureUrl } = await import('../web/lib/areamap.mjs');
+const { withMet, metAt, encounterAt, shownSpot, pictureUrl, mateMessage, matesGone, matesNow, attachMates } = await import('../web/lib/areamap.mjs');
 const { RunDoc } = await import('../web/lib/doc.mjs');
 
 const rom = b2w2Rom();
@@ -223,6 +224,30 @@ test('the server: worker, pictures kept, no maps for other games, a file that is
 test('a picture’s address changes with how pictures are drawn: the browser keeps no old ones', () => {
   const q = new URL(pictureUrl('/api/rom?x=1&y=2', 445), 'http://x').searchParams;
   assert.deepEqual([q.get('v'), q.get('zone'), q.get('src')], [String(PICTURES), '445', '/api/rom?x=1&y=2']);
+});
+
+test('partners on the map: from their Shared World messages, kept in a battle, gone when they go quiet', () => {
+  const walk = (x, y, more = {}) => ({ t: 'p', from: 'p2', w: packState({ fam: 23, map: 445, x, y, h: 32, facing: 1, kind: 'walk', gender: 0, ...more }, 1, 0) });
+  const spots = () => matesNow().map(({ slot, zone, x, z, y }) => [slot, zone, x, z, y]);
+  assert.equal(mateMessage(walk(328, 360), 0), true);
+  assert.deepEqual(spots(), [['p2', 445, 20, 22, 32]], 'world units → tiles');
+  assert.equal(mateMessage(walk(332, 360), 100), false, 'still on the same tile: nothing to draw');
+  assert.equal(mateMessage(walk(0, 0, { hidden: true }), 7000), false);
+  assert.equal(matesGone(12000), false, 'in a battle: heard of, so still there');
+  assert.equal(spots().length, 1);
+  assert.equal(matesGone(16000), true);
+  assert.deepEqual(spots(), []);
+  assert.equal(mateMessage(walk(328, 360, { fam: 21 }), 0), false, 'Platinum’s places are not on this map');
+  for (const bad of [null, { t: 'p', from: 'p2', w: ['x'] }, { t: 'p', from: 7, w: walk(1, 1).w }, { t: 'wave', from: 'p2' }]) assert.equal(mateMessage(bad, 0), false);
+  let hear;
+  attachMates({ onWorld: (fn) => ((hear = fn), () => (hear = null)) });
+  hear(walk(328, 360));
+  hear({ t: 'p', from: 'p3', w: walk(16, 32).w });
+  assert.deepEqual(spots().map((s) => s[0]), ['p2', 'p3']);
+  hear({ t: 'bye', from: 'p3' });
+  assert.deepEqual(spots().map((s) => s[0]), ['p2']);
+  attachMates(null);
+  assert.deepEqual([spots(), hear], [[], null], 'the run was closed');
 });
 
 test('what the page sends is taken only as far as it makes sense', () => {

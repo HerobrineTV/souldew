@@ -1690,6 +1690,9 @@ html.pad-nav .cart:focus .cart-title { color: var(--focus); }
 .amap-pin.static { position: static; transform: none; width: 22px; height: 22px; display: inline-grid; }
 .amap-me { position: absolute; z-index: 2; width: 18px; height: 18px; border-radius: 50%; background: var(--led); border: 3px solid #fff; box-shadow: 0 0 0 2px #17161a, 0 2px 6px #000c; transform: translate(-50%, -50%) scale(var(--z, 1)); pointer-events: none; }
 .amap-me::after { content: ''; position: absolute; inset: -9px; border-radius: 50%; border: 2px solid var(--led); animation: amap-ping 1.8s ease-out infinite; }
+/* a partner: their colour of the run, without the ping, the name above; it glides from tile to tile */
+.amap-mate { position: absolute; z-index: 2; width: 18px; height: 18px; border-radius: 50%; background: var(--mate, var(--p2)); border: 2px solid #fff; box-shadow: 0 0 0 2px #17161a, 0 2px 6px #000c; transform: translate(-50%, -50%) scale(var(--z, 1)); transition: left .2s linear, top .2s linear; }
+.amap-mate b { position: absolute; left: 50%; bottom: calc(100% + 5px); transform: translateX(-50%); max-width: 110px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 1px 6px; border-radius: 6px; background: #17161ae0; color: var(--mate, var(--p2)); font-size: 11px; line-height: 1.4; pointer-events: none; }
 @keyframes amap-ping { from { transform: scale(.5); opacity: .9; } to { transform: scale(1.4); opacity: 0; } }
 .amap-place { position: absolute; display: inline-flex; align-items: center; gap: 4px; min-width: 16px; min-height: 16px; padding: 2px 6px; border-radius: 999px; border: 1px solid #17161a; background: #46444d; color: #e4e0d5; font-size: 11.5px; line-height: 1; cursor: pointer; box-shadow: 0 1px 3px #000a; transform: translate(-50%, -50%) scale(var(--z, 1)); }
 .amap-place span { display: inline-flex; align-items: center; gap: 3px; }
@@ -1714,7 +1717,8 @@ html.pad-nav .cart:focus .cart-title { color: var(--focus); }
 .amap-mini .amap-pin { width: 22px; height: 22px; }
 .amap-mini .amap-pin.wild { width: 24px; height: 24px; }
 .amap-mini .amap-me { width: 14px; height: 14px; }
+.amap-mini .amap-mate { width: 15px; height: 15px; }
 .amap-back { position: absolute; left: 6px; bottom: 6px; }
 .amap-mini-none { margin: 0; }
 @media (max-width: 1100px) { .amap { grid-template-columns: minmax(0, 1fr); } .amap-list ul { max-height: 190px; } }
-@media (prefers-reduced-motion: reduce) { .amap-me::after { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .amap-me::after { animation: none; } .amap-mate { transition: none; } }

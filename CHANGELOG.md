@@ -12,6 +12,9 @@
   the story and your HMs.
 - **A small map next to the game:** "Small map here" under the place sign opens it right beside the picture. It follows
   you, zooms and drags like the big one, and stays open for the next time. During a battle it hides by itself.
+- **Your partners on the map:** in a run together everyone shows up on the map in their own colour, with their name, on
+  the small map, the big one and the whole region – while they have "Show partners in my game" on. In a battle they stay
+  where they stood. A switch on the map hides them.
 - **Clouds over what's still closed:** places you can't get to yet lie under clouds and have no name in the list. One
   switch takes the clouds off.
 - **Wild Pokémon of an area:** every Pokémon you meet in an area is remembered with its levels and shown under the map;

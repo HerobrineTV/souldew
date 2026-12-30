@@ -21,6 +21,7 @@ import { RpsCards } from './views/rps.mjs';
 import { attachRaid, detachRaid, raidFor, raidRules } from './lib/raid.mjs';
 import { RaidCards } from './views/raid.mjs';
 import { attachTogether } from './lib/together.mjs';
+import { attachMates } from './lib/areamap.mjs';
 import { TogetherCards } from './views/together.mjs';
 import { sessionsIn, outcomeOf, recordResult } from './lib/wager.mjs';
 import { play } from './lib/sound.mjs';
@@ -620,6 +621,7 @@ function App() {
     setRunOver(null);
     linkRef.current?.stop();
     linkRef.current = null;
+    attachMates(null);
     setLinkStatus(null);
     if (!runId) return;
     let cancelled = false;
@@ -1009,6 +1011,7 @@ function App() {
     });
     linkRef.current = link;
     attachRps(link, { doc, manifest }); // rock-paper-scissors between the players (lib/worldrps.mjs)
+    attachMates(link); // where the partners are, for the area map (lib/areamap.mjs)
     attachTogether(link, { doc, manifest }); // battles, gifts, catches and deaths, "come to me" (lib/together.mjs)
     linkPlayRef.current?.stop();
     // a link session: the play view shows the local seat (target.link); its end closes it
@@ -1097,6 +1100,7 @@ function App() {
     setLinkPlay(null);
     linkRef.current?.stop();
     linkRef.current = null;
+    attachMates(null);
     setLinkStatus(null);
     if (manifest) pref.set(`sl-autolink-${manifest.id}`, false);
   }, [manifest]);
@@ -1109,6 +1113,7 @@ function App() {
       setLinkPlay(null);
       linkRef.current?.stop();
       linkRef.current = null;
+      attachMates(null);
       setLinkStatus(null);
     };
   }, [runDoc, manifest?.id, me]);

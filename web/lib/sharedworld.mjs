@@ -88,6 +88,8 @@ export class SharedWorld {
 
   /** Changes from the play view (names, colours, the switch, what the link rules allow right now). */
   update(patch) {
+    // (switched off: said once, so nobody's map keeps showing where I stood – hidden alone could be a battle)
+    if (this.enabled && patch.enabled === false) this.sync?.sendWorld({ t: 'bye' }, { relay: true });
     Object.assign(this, patch);
     this.configured = new WeakSet();
     this._configure();

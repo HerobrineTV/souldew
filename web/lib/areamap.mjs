@@ -7,6 +7,8 @@ import { api } from './api.mjs';
 import { readMapState, canFollowMap } from '/shared/live/mapstate.mjs';
 import { areaForPlace, encounter } from './run.mjs';
 import { CHUNK } from '/shared/areamap.mjs';
+import { unpackState } from '/shared/world.mjs';
+import { DS_FAMILIES, DS_TILE } from '/shared/worldds.mjs';
 
 const STORE = (key) => `sl-areamap-${key}`;
 const SAVE_MS = 4000;
@@ -84,6 +86,57 @@ export function mapGameClosed() {
   tell();
 }
 
+// ---- the partners on the map ----------------------------------------------------------------------------------------
+// Where they walk comes with Shared World's messages (web/lib/sharedworld.mjs) – listened to for as long as the run is
+// open, whether a game runs here or not. In a battle or a menu a partner says "hidden": they stay where they stood.
+
+const MATE_GONE_MS = 8000; // (a word comes every second, through the relay every two)
+const mates = new Map(); // slot → { slot, zone, x, z (tiles), y (world units), at }
+let offMates = null;
+
+/** A partner's message: true when the map looks different now. `now`: ms, any clock. */
+export function mateMessage(msg, now) {
+  const slot = msg?.from;
+  if (msg?.t === 'bye') return mates.delete(slot);
+  const st = msg?.t === 'p' ? unpackState(msg.w) : null;
+  const old = mates.get(slot);
+  if (!st || typeof slot !== 'string') return false;
+  if (st.fam !== DS_FAMILIES.b2w2) return mates.delete(slot); // (another game: its places are not on this map)
+  if (st.hidden) {
+    if (old) old.at = now;
+    return false;
+  }
+  const next = { slot, zone: st.map, x: Math.floor(st.x / DS_TILE), z: Math.floor(st.y / DS_TILE), y: st.h ?? 0, at: now };
+  mates.set(slot, next);
+  return !old || old.zone !== next.zone || old.x !== next.x || old.z !== next.z;
+}
+
+/** Partners not heard of for a while leave the map: true when one did. */
+export function matesGone(now) {
+  let any = false;
+  for (const [slot, m] of mates) if (now - m.at > MATE_GONE_MS) any = mates.delete(slot);
+  return any;
+}
+
+export const matesNow = () => [...mates.values()].sort((a, b) => (a.slot < b.slot ? -1 : 1));
+
+/** For the open run's link (app.mjs); null: no run open. */
+export function attachMates(link) {
+  offMates?.();
+  offMates = null;
+  if (mates.size) {
+    mates.clear();
+    tell();
+  }
+  if (!link?.onWorld) return;
+  const off = link.onWorld((m) => mateMessage(m, performance.now()) && tell());
+  const timer = setInterval(() => matesGone(performance.now()) && tell(), 2000);
+  offMates = () => {
+    off();
+    clearInterval(timer);
+  };
+}
+
 // ---- wild Pokémon met ------------------------------------------------------------------------------------------------
 // Kept in the run (`wild:<seat>:<place>` → { species: [lowest, highest level] }) – with it on every computer the run is
 // opened on –, for a library game with the rest of its map state. Only what the player has met: never the game's list.
@@ -137,6 +190,17 @@ export function useMapState(key) {
   const [stored, setStored] = useState(null);
   useEffect(() => setStored(key ? load(key) : null), [key, live?.key === key]);
   return live?.key === key ? live : stored;
+}
+
+/** The partners of the open run on the map, again after every step of theirs. */
+export function useMates() {
+  const [, force] = useState(0);
+  useEffect(() => {
+    const f = () => force((n) => n + 1);
+    listeners.add(f);
+    return () => listeners.delete(f);
+  }, []);
+  return matesNow();
 }
 
 /** The maps of the game at `src`: undefined while loading, null when there are none, { error }. */

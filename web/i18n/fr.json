@@ -6028,5 +6028,8 @@
   "map.miniClose": "Masquer la petite carte",
   "map.miniNone": "Il n’y a pas de carte de ce lieu.",
   "map.miniOpen": "Petite carte ici",
-  "rules.sumAutoBox": "Pokémon lié dans le PC"
+  "rules.sumAutoBox": "Pokémon lié dans le PC",
+  "map.mateHere": "{name} est ici",
+  "map.mateAt": "{name} : {place}",
+  "map.showMates": "Partenaires"
 }
