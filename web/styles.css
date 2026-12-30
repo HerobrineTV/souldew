@@ -1690,9 +1690,25 @@ html.pad-nav .cart:focus .cart-title { color: var(--focus); }
 .amap-pin.static { position: static; transform: none; width: 22px; height: 22px; display: inline-grid; }
 .amap-me { position: absolute; z-index: 2; width: 18px; height: 18px; border-radius: 50%; background: var(--led); border: 3px solid #fff; box-shadow: 0 0 0 2px #17161a, 0 2px 6px #000c; transform: translate(-50%, -50%) scale(var(--z, 1)); pointer-events: none; }
 .amap-me::after { content: ''; position: absolute; inset: -9px; border-radius: 50%; border: 2px solid var(--led); animation: amap-ping 1.8s ease-out infinite; }
+/* (ten steps a second come in, web/lib/areamap.mjs stepMap: the dot and the map under it glide from one to the next) */
+.amap-me { transition: left .11s linear, top .11s linear; }
+.amap-inner.glide { transition: transform .11s linear; }
 /* a partner: their colour of the run, without the ping, the name above; it glides from tile to tile */
-.amap-mate { position: absolute; z-index: 2; width: 18px; height: 18px; border-radius: 50%; background: var(--mate, var(--p2)); border: 2px solid #fff; box-shadow: 0 0 0 2px #17161a, 0 2px 6px #000c; transform: translate(-50%, -50%) scale(var(--z, 1)); transition: left .2s linear, top .2s linear; }
-.amap-mate b { position: absolute; left: 50%; bottom: calc(100% + 5px); transform: translateX(-50%); max-width: 110px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 1px 6px; border-radius: 6px; background: #17161ae0; color: var(--mate, var(--p2)); font-size: 11px; line-height: 1.4; pointer-events: none; }
+.amap-mate { position: absolute; z-index: 2; width: 18px; height: 18px; border-radius: 50%; background: var(--mate, var(--p2)); border: 2px solid #fff; box-shadow: 0 0 0 2px #17161a, 0 2px 6px #000c; transform: translate(-50%, -50%) scale(var(--z, 1)); transition: left .2s linear, top .2s linear; pointer-events: none; }
+.amap-mate b { position: absolute; left: 50%; bottom: calc(100% + 5px); transform: translateX(-50%); max-width: 110px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 1px 6px; border-radius: 6px; background: #17161ae0; color: var(--mate, var(--p2)); font-size: 11px; line-height: 1.4; }
+/* in a house or a cave: at its door, square */
+.amap-mate.inside, .amap-me.inside { border-radius: 5px; }
+.amap-me.inside::after { display: none; }
+/* what leads to another map: a house as a whole, else a small door */
+.amap-door { position: absolute; padding: 0; border: 0; background: none; color: #f3e6c4; cursor: pointer; }
+.amap-door.house { border-radius: 8px; }
+.amap-door.house:hover, .amap-door.house:focus-visible { outline: 3px solid #fff; background: #ffffff2b; box-shadow: 0 0 0 5px #17161a99; }
+.amap-door:not(.house) { display: grid; place-items: center; width: 24px; height: 24px; border-radius: 7px; background: #17161ad0; border: 1px solid #f3e6c480; transform: translate(-50%, -50%) scale(var(--z, 1)); }
+.amap-door:not(.house):hover, .amap-door:not(.house):focus-visible { background: #46444d; outline: 2px solid var(--focus); }
+.amap-find { display: inline-flex; align-items: center; gap: 6px; padding: 2px 8px; border: 1px solid var(--edge); border-radius: 999px; background: var(--shell-3); color: var(--ink-2); font: inherit; font-size: 12px; cursor: pointer; }
+.amap-find:hover, .amap-find:focus-visible { color: var(--ink); outline: 1px solid var(--focus); }
+.amap-away { display: flex; flex-wrap: wrap; gap: 6px; }
+.amap-where { position: absolute; left: 6px; top: 6px; max-width: calc(100% - 50px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 2px 8px; border-radius: 6px; background: #17161ae0; color: #f3e6c4; font-size: 12px; pointer-events: none; }
 @keyframes amap-ping { from { transform: scale(.5); opacity: .9; } to { transform: scale(1.4); opacity: 0; } }
 .amap-place { position: absolute; display: inline-flex; align-items: center; gap: 4px; min-width: 16px; min-height: 16px; padding: 2px 6px; border-radius: 999px; border: 1px solid #17161a; background: #46444d; color: #e4e0d5; font-size: 11.5px; line-height: 1; cursor: pointer; box-shadow: 0 1px 3px #000a; transform: translate(-50%, -50%) scale(var(--z, 1)); }
 .amap-place span { display: inline-flex; align-items: center; gap: 3px; }
@@ -1721,4 +1737,4 @@ html.pad-nav .cart:focus .cart-title { color: var(--focus); }
 .amap-back { position: absolute; left: 6px; bottom: 6px; }
 .amap-mini-none { margin: 0; }
 @media (max-width: 1100px) { .amap { grid-template-columns: minmax(0, 1fr); } .amap-list ul { max-height: 190px; } }
-@media (prefers-reduced-motion: reduce) { .amap-me::after { animation: none; } .amap-mate { transition: none; } }
+@media (prefers-reduced-motion: reduce) { .amap-me::after { animation: none; } .amap-mate { transition: none; } .amap-me, .amap-inner.glide { transition: none; } }

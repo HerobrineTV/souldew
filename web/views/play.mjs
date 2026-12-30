@@ -23,7 +23,7 @@ import { PartnerScreens, PartnerTiles, usePartnerLayout, useScreenShare } from '
 import { StatePanel, SaveAge, useSaveGuard, describeState, stateInfo, slotName, SHOT, MANUAL_SLOTS, AUTO_SLOT, otherCoreText, BROWSER_GB_CORE } from './savestates.mjs';
 import { RunStrip, LinkedPairs, BattlePanel, RulesDrawer, useBattlePanelPrefs } from './session-info.mjs';
 import { AutoBoxer } from '../lib/autobox.mjs';
-import { feedMap, mapGameClosed } from '../lib/areamap.mjs';
+import { feedMap, stepMap, mapGameClosed } from '../lib/areamap.mjs';
 import { MiniMap, miniMapOn, setMiniMap } from './areamap.mjs';
 import { canFollowMap } from '/shared/live/mapstate.mjs';
 import { LocationSign, readHere, nextHere, areaOfHere, musicInfo, loadRomLocations, romSpeciesNow, romDataReady, romMaps3Now, romOwnNow, romDataNow, resetRomData } from './location.mjs';
@@ -993,6 +993,7 @@ export function GameSession({ session, mode }) {
   useEffect(() => {
     if (phase !== 'running') return;
     let stopped = false;
+    let stepTimer = null;
     let lastSave = null; // hash of what is known to be on disk (set only after a successful PUT/GET)
     let loadedOk = false; // the save on disk was read (or there is none) – until then never upload
     let chain = Promise.resolve();
@@ -1602,10 +1603,16 @@ export function GameSession({ session, mode }) {
         setTimeout(tick, 700);
       };
       tick();
+      // the area map moves along with every step (lib/areamap.mjs) – sixteen bytes a read
+      if (canFollowMap(entry)) stepTimer = setInterval(() => {
+        const e = emu();
+        if (e?.ready && e.ramInfo().base >= 0) stepMap({ target, me: nowRef.current.me, entry, read: e.read });
+      }, 100);
     })();
     return () => {
       stopped = true;
       offLast?.();
+      clearInterval(stepTimer);
       mapGameClosed();
       if (payRef.current) payRef.current = null;
       if (wagerRef?.current) wagerRef.current.money = null;

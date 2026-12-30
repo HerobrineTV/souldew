@@ -22,7 +22,7 @@
 // This module has no browser in it (tests: test/areamap.test.mjs); the server runs it in a worker (server/lib/areamap.mjs).
 import { listNdsFiles, ndsFile, ndsHeader, parseNarc } from './nds.mjs';
 import { gen5Messages } from './live/romloc.mjs';
-import { readModel, textureSet, canvas3d, drawModel } from './nsbmd.mjs';
+import { readModel, textureSet, canvas3d, drawModel, TILT } from './nsbmd.mjs';
 
 const u16 = (b, o) => b[o] | (b[o + 1] << 8);
 const u32 = (b, o) => (b[o] | (b[o + 1] << 8) | (b[o + 2] << 16) | (b[o + 3] << 24)) >>> 0;
@@ -234,11 +234,43 @@ export function mapList(t) {
     const c = z.name && t.names[z.name] ? zoneCells(t, z.id) : null;
     if (!c) continue;
     out.push({ id: z.id, name: z.name, parent: z.parent, items: z.items.length, wild: wildOf(t, z.id), w: c.w, h: c.h, x: c.x * CHUNK, z: c.z * CHUNK, region: z.matrix === 0, outside: isOutside(t, z) });
+    if (!out.at(-1).outside) out.at(-1).kind = kindOf(t, c);
     const part = partOf(t, z, c);
     if (part) out.at(-1).part = part;
   }
   return out;
 }
+
+// What stands behind a door: the game itself only knows the place's name, but its models are called after what they are
+// (m_pc01 the Pokémon Center, m_gym0201 a gym …). First match wins; 'area' is no house but a part of a cave, a ship, a tower.
+const KINDS = [
+  ['room', /^m_dun25/], // (the Strange House)
+  ['area', /^(m_(dun|olddun|mugen|ruin|h04hole)|white)/],
+  ['past', /^m_old/], // (a house as it once was, for the story's look back: not to be counted with the one of today)
+  ['center', /^m_pc/], ['gate', /^m_gate/], ['gym', /^m_(bw)?gym/], ['hotel', /^m_hotel/], ['preschool', /^m_nschool/],
+  ['school', /^m_school/], ['cafe', /^m_cafe/], ['restaurant', /^m_dining/], ['bar', /^m_bar/], ['lab', /^m_w?labo/],
+  ['museum', /^m_museum/], ['theater', /^m_theater/], ['mall', /^m_mall/], ['market', /^m_market/], ['airport', /^m_airport/],
+  ['stadium', /^m_stadium/], ['field', /^m_(football|baseball|soccer|tennis|basket)/], ['stands', /^m_seat/], ['daycare', /^m_grow/],
+  ['shop', /^m_(furniture|bcmall)/], ['warehouse', /^m_whouse/], ['studio', /^m_atelier/], ['dojo', /^m_adc/], ['club', /^m_daisuki/],
+  ['building', /^m_([byz]|bc)?buill|^m_live/],
+  ['house', /^m_(h\d|hh|fh|thouse|swan|seahouse|d12h|tryhouse|ph|church|remainder)/],
+  ['room', /^m_/],
+];
+/** A model file's first model by its name ('' when there is none to read). */
+function modelName(b) {
+  const at = b.length > 20 ? u32(b, 16) : 0;
+  const n = b[at + 9];
+  const names = at + 8 + u16(b, at + 10) - n * 16;
+  if (!at || !n || !(names > at) || names + 16 > b.length) return '';
+  return String.fromCharCode(...b.subarray(names, names + 16)).replace(/\0[^]*$/, '');
+}
+function kindOf(t, c) {
+  const f = t.chunks[c.cells[0].map];
+  const at = sections(f);
+  const name = modelName(f.subarray(at[0], at[1]));
+  return KINDS.find(([, like]) => like.test(name))?.[0] || 'area';
+}
+
 const isOutside = (t, z) => !!t.areas[z.area * 10 + 6];
 
 /**
@@ -489,13 +521,13 @@ function buildingsOf(t, area) {
   return t.kits.get(area);
 }
 
-function drawCell(t, pic, cell, area) {
+/** The buildings standing on a cell: [[model, { x, y, z, turn }]]. */
+function placedOn(t, cell, area) {
   const kit = buildingsOf(t, area);
   const f = t.chunks[cell.map];
   const at = sections(f);
   const x = cell.x * UNIT + UNIT / 2;
   const z = cell.z * UNIT + UNIT / 2;
-  const ground = readModel(f.subarray(at[0], at[1])) || [];
   const list = f.subarray(at[at.length - 2], at[at.length - 1]);
   const houses = [];
   for (let i = 0, n = Math.min(u32(list, 0), Math.floor((list.length - 4) / 16)); i < n; i++) {
@@ -508,9 +540,87 @@ function drawCell(t, pic, cell, area) {
     }
     if (m.meshes) houses.push([m, { x: x + s32(list, p) / 4096, y: s32(list, p + 4) / 4096, z: z - s32(list, p + 8) / 4096, turn: u16(list, p + 12) / 65536 }]);
   }
+  return houses;
+}
+
+/** The room a building takes in a map's picture, in world units: { x0, x1, y0, y1 (as drawn), back, foot (its northern and southern edge on the ground) }. */
+function boxOf(m, where) {
+  if (!m.box) {
+    const b = { lo: [Infinity, Infinity, Infinity], hi: [-Infinity, -Infinity, -Infinity] };
+    for (const mesh of m.meshes) for (const c of mesh.tris) for (let i = 0; i < 3; i++) {
+      b.lo[i] = Math.min(b.lo[i], c[i]);
+      b.hi[i] = Math.max(b.hi[i], c[i]);
+    }
+    m.box = b;
+  }
+  const [cos, sin] = [Math.cos(where.turn * 2 * Math.PI), Math.sin(where.turn * 2 * Math.PI)];
+  const { lo, hi } = m.box;
+  const at = [[lo[0], lo[2]], [hi[0], lo[2]], [lo[0], hi[2]], [hi[0], hi[2]]].map(([a, b]) => [a * cos + b * sin + where.x, -a * sin + b * cos + where.z]);
+  const zs = at.map((p) => p[1]);
+  return {
+    x0: Math.min(...at.map((p) => p[0])), x1: Math.max(...at.map((p) => p[0])),
+    y0: Math.min(...zs) - (hi[1] + where.y) * TILT, y1: Math.max(...zs) - (lo[1] + where.y) * TILT, back: Math.min(...zs), foot: Math.max(...zs),
+  };
+}
+
+const HOUSE = { min: 2.5 * TILE, max: 22 * TILE }; // (a door or a bin isn't the house, a whole street front isn't either)
+
+/**
+ * The ways from a map to other ones: [{ to (zone), x, z (tiles), y (world units), box?: [x, y, w, h] }] – `box`: the
+ * building the door belongs to, in the pixels of the map's picture (drawMap).
+ */
+export function doorsOf(t, id) {
+  const c = zoneCells(t, id);
+  const { warps, area } = t.zones[id];
+  const inside = (w) => c.cells.some((k) => k.x === Math.floor(w.x / CHUNK) && k.z === Math.floor(w.z / CHUNK));
+  // (Castelia's bent streets count along a curve instead of in tiles: where their doors are isn't known)
+  if (!warps.length || warps.some((w) => w.z >= 4095 || w.x >= 4095)) return [];
+  const houses = isOutside(t, t.zones[id]) ? c.cells.flatMap((k) => placedOn(t, k, area)).map(([m, where]) => ({ ...boxOf(m, where), y: where.y })) : [];
+  return warps.filter((w) => w.to !== id && inside(w)).map((w) => {
+    const [x, z] = [(w.x + w.w / 2) * TILE, (w.z + 0.5) * TILE];
+    // (the door is in its wall or right in front of it – or up some stairs at its side)
+    const off = (b) => Math.max(b.x0 - x, x - b.x1, 0) + Math.max(b.back - z, z - b.foot, 0);
+    const size = (b) => (b.x1 - b.x0) * (b.y1 - b.y0);
+    const b = houses.filter((h) => off(h) <= 1.5 * TILE && h.x1 - h.x0 >= HOUSE.min && h.x1 - h.x0 <= HOUSE.max && h.y1 - h.y0 >= HOUSE.min).sort((p, q) => off(p) - off(q) || size(p) - size(q))[0];
+    const box = b && [b.x0 - c.x * UNIT, b.y0 - c.z * UNIT + TOP, b.x1 - b.x0, b.y1 - b.y0].map(Math.round);
+    return { to: w.to, x: w.x + (w.w - 1) / 2, z: w.z + (w.h - 1) / 2, y: b?.y || 0, ...(box ? { box } : {}) };
+  }).sort((p, q) => (p.box ? p.box[1] + p.box[3] : Infinity) - (q.box ? q.box[1] + q.box[3] : Infinity)); // (the house in front comes last: it covers the one behind)
+}
+
+function drawCell(t, pic, cell, area) {
+  const kit = buildingsOf(t, area);
+  const f = t.chunks[cell.map];
+  const at = sections(f);
+  const x = cell.x * UNIT + UNIT / 2;
+  const z = cell.z * UNIT + UNIT / 2;
+  const ground = readModel(f.subarray(at[0], at[1])) || [];
+  const houses = placedOn(t, cell, area);
   for (const clear of [false, true]) {
     drawModel(pic, ground, [kit.ground], { x, z }, clear);
     for (const [m, where] of houses) drawModel(pic, m.meshes, [m.own, kit.houses, kit.ground], where, clear);
+  }
+}
+
+/** Takes the black away that lies around a house: from the picture's edges inwards, up to its walls. */
+export function cutOut({ w, h, rgba }) {
+  const empty = (i) => !rgba[i * 4 + 3] || rgba[i * 4] + rgba[i * 4 + 1] + rgba[i * 4 + 2] < 12;
+  const seen = new Uint8Array(w * h);
+  const todo = [];
+  const see = (i) => {
+    if (seen[i] || !empty(i)) return;
+    seen[i] = 1;
+    todo.push(i);
+  };
+  for (let x = 0; x < w; x++) [x, (h - 1) * w + x].forEach(see);
+  for (let y = 0; y < h; y++) [y * w, y * w + w - 1].forEach(see);
+  while (todo.length) {
+    const i = todo.pop();
+    rgba[i * 4 + 3] = 0;
+    const x = i % w;
+    if (x) see(i - 1);
+    if (x < w - 1) see(i + 1);
+    if (i >= w) see(i - w);
+    if (i < w * (h - 1)) see(i + w);
   }
 }
 
@@ -520,6 +630,7 @@ export function drawMap(t, id) {
   if (!c) return null;
   const pic = canvas3d(c.w * UNIT, c.h * UNIT + TOP, { x: c.x * UNIT, z: c.z * UNIT - TOP });
   for (const cell of c.cells) drawCell(t, pic, cell, t.zones[id].area);
+  if (!isOutside(t, t.zones[id]) && kindOf(t, c) !== 'area') cutOut(pic);
   return pic;
 }
 

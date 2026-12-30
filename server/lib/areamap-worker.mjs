@@ -4,7 +4,7 @@
 import { parentPort } from 'node:worker_threads';
 import { readFileSync } from 'node:fs';
 import { deflateSync } from 'node:zlib';
-import { openAreaMap, mapList, mapState, regionMap, speciesCounts, drawMap, drawRegion, entrances, TOP } from '../../shared/areamap.mjs';
+import { openAreaMap, mapList, doorsOf, mapState, regionMap, speciesCounts, drawMap, drawRegion, entrances, TOP } from '../../shared/areamap.mjs';
 import { crc32 } from '../../shared/checksum.mjs';
 import { loadFile } from './library.mjs';
 import { preparePatchedRom } from './roms.mjs';
@@ -44,7 +44,7 @@ export function png({ w, h, rgba }) {
 /** The answer to one question about the game `t` (null: no maps for this game). */
 export function answer(t, { what, zone, input }) {
   if (!t) return null;
-  if (what === 'index') return { names: t.names, maps: mapList(t), species: speciesCounts(t), region: regionMap(t), top: TOP };
+  if (what === 'index') return { names: t.names, maps: mapList(t).map((m) => ({ ...m, doors: doorsOf(t, m.id) })), species: speciesCounts(t), region: regionMap(t), top: TOP };
   if (what === 'state') {
     const seeds = (input.seeds || []).flatMap((s) => (Number.isInteger(s.x) ? [s] : entrances(t, s.zone)));
     return mapState(t, { ...input, seeds });

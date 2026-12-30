@@ -6,11 +6,11 @@ import { mkdtempSync, rmSync, writeFileSync, readdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { registerHooks } from 'node:module';
-import { openAreaMap, mapList, mapState, regionMap, speciesCounts, drawMap, entrances, EVENT, HMS, LEVEL, TOP } from '../shared/areamap.mjs';
+import { openAreaMap, mapList, doorsOf, cutOut, mapState, regionMap, speciesCounts, drawMap, entrances, EVENT, HMS, LEVEL, TOP } from '../shared/areamap.mjs';
 import { packState } from '../shared/world.mjs';
 import { PICTURES } from '../shared/mappictures.mjs';
 import { readModel } from '../shared/nsbmd.mjs';
-import { readMapState, canFollowMap } from '../shared/live/mapstate.mjs';
+import { readMapState, readMapSpot, canFollowMap } from '../shared/live/mapstate.mjs';
 import { b2w2Rom, FLAG, STORY_VAR, SECRET_ITEMS, SECRET_SPECIES } from './fixtures/b2w2map.mjs';
 
 const ROOT = new URL('../', import.meta.url).href;
@@ -22,7 +22,7 @@ registerHooks({
   },
 });
 const { areaMapFor, stateInput } = await import('../server/lib/areamap.mjs');
-const { withMet, metAt, encounterAt, shownSpot, pictureUrl, mateMessage, matesGone, matesNow, attachMates } = await import('../web/lib/areamap.mjs');
+const { withMet, metAt, encounterAt, shownSpot, followView, pictureUrl, mateMessage, doorTo, structuresOf, matesGone, matesNow, attachMates } = await import('../web/lib/areamap.mjs');
 const { RunDoc } = await import('../web/lib/doc.mjs');
 
 const rom = b2w2Rom();
@@ -129,29 +129,87 @@ test('a map’s picture has a pixel per world unit and room above', () => {
   assert.deepEqual([p.w, p.h], [512, 512 + TOP]);
 });
 
-test('a building stands where the game puts it: its list counts north as up', () => {
+/** The test game with one building on Route A: number 7, `west` units west and `north` north of the map's middle. */
+function withBuilding(west, north, mesh) {
   const t = openAreaMap(b2w2Rom());
-  // the map with one building in its list: number 7, 100 units west and 60 north of the middle
   const old = t.chunks[0];
   const f = new Uint8Array(old.length + 20);
   f.set(old);
   const d = new DataView(f.buffer);
   d.setUint32(old.length, 1, true);
-  d.setInt32(old.length + 4, -100 * 4096, true);
-  d.setInt32(old.length + 12, 60 * 4096, true);
+  d.setInt32(old.length + 4, -west * 4096, true);
+  d.setInt32(old.length + 12, north * 4096, true);
   f[old.length + 19] = 7;
   const n = d.getUint16(2, true);
   d.setUint32(4 + (n - 1) * 4, old.length, true);
   d.setUint32(4 + n * 4, f.length, true);
   t.chunks[0] = f;
-  const corner = (x, z) => [x, 0, z, 0, 0, 1, 1, 1];
+  t.kits = new Map([[t.zones[1].area, { ground: null, houses: null, models: new Map([[7, { meshes: [mesh] }]]) }]]);
+  return t;
+}
+const corner = (x, z, y = 0) => [x, y, z, 0, 0, 1, 1, 1];
+
+test('a building stands where the game puts it: its list counts north as up', () => {
   const roof = { tex: null, pal: null, repeat: [0, 0], flip: [0, 0], alpha: 31, s: [1, 1], t: [0, 0], diffuse: [1, 0, 0], tris: [corner(-8, -8), corner(8, -8), corner(8, 8), corner(-8, -8), corner(8, 8), corner(-8, 8)] };
-  t.kits = new Map([[t.zones[1].area, { ground: null, houses: null, models: new Map([[7, { meshes: [roof] }]]) }]]);
-  const p = drawMap(t, 1);
+  const p = drawMap(withBuilding(100, 60, roof), 1);
   const red = [];
   for (let i = 0; i < p.w * p.h; i++) if (p.rgba[i * 4 + 3]) red.push([i % p.w, Math.floor(i / p.w)]);
   assert.equal(red.length, 16 * 16);
   assert.deepEqual([red[0], red.at(-1)], [[148, TOP + 188], [163, TOP + 203]]);
+});
+
+test('the doors of a map: where they lead, and the house around them', () => {
+  assert.deepEqual(doorsOf(T, 1), [{ to: 3, x: 3, z: 1, y: 0 }], 'nothing stands there');
+  assert.deepEqual(doorsOf(T, 3).map((d) => d.to), [1], 'and out again');
+  // 4 × 2 tiles and 32 high, its front right behind the door at 3,1 (the middle of the map is 256,256)
+  const house = { tris: [corner(-32, -16), corner(32, 16), corner(32, -16, 32)] };
+  const t = withBuilding(256 - 56, 256 - 8, house);
+  t.areas = Uint8Array.from(t.areas, (v, i) => (i === 6 ? 1 : v)); // (under the sky)
+  assert.deepEqual(doorsOf(t, 1), [{ to: 3, x: 3, z: 1, y: 0, box: [24, TOP - 24, 64, 48] }]);
+  t.kits.get(t.zones[1].area).models.get(7).box = undefined;
+  t.kits.get(t.zones[1].area).models.get(7).meshes = [{ tris: [corner(-8, -8), corner(8, 8), corner(8, -8, 32)] }];
+  assert.equal(doorsOf(t, 1)[0].box, undefined, 'a lamp next to the door is not the house');
+  t.zones[1].warps.push({ to: 2, at: 0, x: 0, z: 4095, w: 1, h: 1 });
+  assert.deepEqual(doorsOf(t, 1), [], 'a street that counts along a curve');
+});
+
+test('somebody in a house is found behind its door, through more rooms, but not across the open', () => {
+  const door = (to) => ({ to, x: to, z: 0 });
+  const maps = [
+    { id: 1, outside: true, doors: [door(10), door(20)] }, { id: 2, outside: true, doors: [door(20), door(30)] },
+    { id: 10, doors: [door(1), door(11)] }, { id: 11, doors: [door(10)] }, { id: 20, doors: [door(1), door(2)] }, { id: 30, doors: [door(2)] },
+  ];
+  assert.equal(doorTo(maps, maps[0], 10).to, 10);
+  assert.equal(doorTo(maps, maps[0], 11).to, 10, 'upstairs');
+  assert.equal(doorTo(maps, maps[2], 11).to, 11, 'seen from downstairs: the stairs');
+  assert.equal(doorTo(maps, maps[0], 20).to, 20, 'a gate, from either side');
+  assert.equal(doorTo(maps, maps[1], 20).to, 20);
+  assert.equal(doorTo(maps, maps[0], 30), null, 'a house in the next town');
+  assert.equal(doorTo(maps, maps[0], 2), null);
+});
+
+test('maps indoors are called after what they are, floors after their house', () => {
+  const room = (id, kind, ...to) => ({ id, name: 5, kind, doors: to.map((x) => ({ to: x })) });
+  const maps = [{ id: 1, name: 5, outside: true, doors: [] }, room(2, 'house', 3), room(3, 'house', 1, 2), room(4, 'center', 1), room(6, 'house', 1), room(7, 'area', 1, 8), room(8, 'area', 7), { ...room(9, 'gym', 1), name: 6 }];
+  assert.deepEqual(Object.fromEntries(structuresOf(maps, 5)), {
+    2: { kind: 'house', n: 1, room: 2 }, 3: { kind: 'house', n: 1, room: 1 }, // (the one with the front door comes first)
+    4: { kind: 'center' }, 6: { kind: 'house', n: 2 }, 7: { kind: 'area', n: 1 }, 8: { kind: 'area', n: 2 },
+  });
+  assert.deepEqual([...structuresOf(maps, 6).values()], [{ kind: 'gym' }]);
+});
+
+test('a map indoors is recognized by its model, and nothing is left around a house', () => {
+  const t = openAreaMap(b2w2Rom());
+  assert.equal(mapList(t).find((m) => m.id === 3).kind, 'area', 'an unknown one stays as it is');
+  assert.equal(mapList(t).find((m) => m.id === 1).kind, 'area', 'indoors in the test game');
+  // a black sheet with a room on it that has a black spot of its own
+  const paint = (rgba, w, x0, y0, x1, y1, v) => { for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) rgba.set([v, v, v, 255], (y * w + x) * 4); };
+  const pic = { w: 10, h: 8, rgba: new Uint8ClampedArray(320) };
+  paint(pic.rgba, 10, 1, 0, 10, 8, 0);
+  paint(pic.rgba, 10, 3, 2, 8, 7, 200);
+  paint(pic.rgba, 10, 5, 4, 6, 5, 0);
+  cutOut(pic);
+  assert.equal(pic.rgba.filter((v, i) => i % 4 === 3 && v).length, 25, 'only the room, with its spot');
 });
 
 /** A model file (BMD0) with one shape: the words of its display list, commands packed one a word. */
@@ -221,6 +279,17 @@ test('the server: worker, pictures kept, no maps for other games, a file that is
   await assert.rejects(areaMapFor({ file: join(dir, 'none.nds') }, { what: 'index' }, { cacheDir }), (e) => e.status === 404);
 });
 
+test('the map keeps the player in the middle and stops at its own edges', () => {
+  const v = (x, y, more) => followView({ at: [x, y], w: 1000, h: 864, top: 64, k: 1, bw: 200, bh: 100, ...more });
+  assert.deepEqual(v(500, 400), [-400, -350], 'in the middle');
+  assert.deepEqual(v(500, 400, { k: 2 }), [-900, -750]);
+  assert.deepEqual(v(20, 80), [-0, -64], 'the left and upper edge: not the empty rows above the map');
+  assert.deepEqual(v(990, 860), [-800, -764], 'the right and lower edge');
+  assert.deepEqual(v(20, 400), [-0, -350], 'one edge holds only its own direction');
+  assert.deepEqual(v(500, 40), [-400, -24], 'up on a cliff at the edge: still in sight');
+  assert.deepEqual(v(20, 400, { bw: 1200 }), [100, -350], 'narrower than the frame: in the middle of it');
+});
+
 test('a picture’s address changes with how pictures are drawn: the browser keeps no old ones', () => {
   const q = new URL(pictureUrl('/api/rom?x=1&y=2', 445), 'http://x').searchParams;
   assert.deepEqual([q.get('v'), q.get('zone'), q.get('src')], [String(PICTURES), '445', '/api/rom?x=1&y=2']);
@@ -278,6 +347,10 @@ test('read from the running game: place, flags, HMs – and nothing from a copy 
   const state = { partyAddr: core, b2w2Last: [445, 130] };
   const r = readMapState({ id: 'white2_us' }, read, state, ['abcd-1234-5678']);
   assert.deepEqual([r.zone, r.x, r.z, r.y, r.hms.surf, r.hms.cut, r.flags[3]], [445, 43, 45, 32, true, false, 7]);
+  assert.deepEqual(readMapSpot({ id: 'white2_us' }, read), { zone: 445, x: 43, z: 45, y: 32, at: [43, 45] });
+  dv.setUint32(0x23b488, 43.75 * 65536, true);
+  assert.deepEqual(readMapSpot({ id: 'white2_us' }, read).at, [43.25, 45], 'on the way to the next tile');
+  assert.equal(readMapSpot({ id: 'black2_us' }, read), null);
   assert.equal(readMapState({ id: 'black2_us' }, read, state, ['abcd-1234-5678']).x, null, 'the spot is only known in White 2');
   assert.equal(readMapState({ id: 'white2_us' }, read, { ...state, b2w2Last: [446, 1] }, ['abcd-1234-5678']).x, null, 'in the middle of a door');
   assert.equal(readMapState({ id: 'white2_us' }, read, state, ['abcd-1-2']), null, 'somebody else’s save data');

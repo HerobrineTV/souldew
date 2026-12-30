@@ -6,7 +6,7 @@
 
 - **A map of the areas (Black 2 and White 2):** "Map" in the sidebar (or the map button on the place sign) shows the
   maps of your own game, drawn from your ROM – towns, routes, caves and houses, randomized games too. It opens where you
-  stand and follows you; zoom, drag, pick any other place from the list, or look at the whole region. Red pins are items
+  stand and keeps you in the middle while you walk, up to the edge of the map; zoom, drag, pick any other place from the list, or look at the whole region. Red pins are items
   still lying there, green ones areas whose encounter is still open – which item it is stays a secret. The filter shows
   everything, only what you can reach right now, or only what you can't reach yet: souldew works that out from the maps,
   the story and your HMs.
@@ -15,8 +15,11 @@
 - **Your partners on the map:** in a run together everyone shows up on the map in their own colour, with their name, on
   the small map, the big one and the whole region – while they have "Show partners in my game" on. In a battle they stay
   where they stood. A switch on the map hides them.
+- **Click a house to look inside:** on either map a house, a cave or a gate opens its own map, and its door leads out
+  again. A partner in there shows up at the door; everyone is named under the map with their place – a click takes you to them.
+  Every map indoors is named after what it is (Pokémon Center, Gym, House 2 …), and a house shows nothing but the house.
 - **Clouds over what's still closed:** places you can't get to yet lie under clouds and have no name in the list. One
-  switch takes the clouds off.
+  switch takes the clouds off. Houses have none.
 - **Wild Pokémon of an area:** every Pokémon you meet in an area is remembered with its levels and shown under the map;
   the others stay "?".
 - **Auto-box:** when a partner's Pokémon dies, your linked one goes into the PC by itself – as soon as you're out of

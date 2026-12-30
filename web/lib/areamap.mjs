@@ -4,9 +4,9 @@
 import { PICTURES } from '/shared/mappictures.mjs';
 import { useState, useEffect } from '/vendor/htm-preact.mjs';
 import { api } from './api.mjs';
-import { readMapState, canFollowMap } from '/shared/live/mapstate.mjs';
+import { readMapState, readMapSpot, canFollowMap } from '/shared/live/mapstate.mjs';
 import { areaForPlace, encounter } from './run.mjs';
-import { CHUNK } from '/shared/areamap.mjs';
+import { CHUNK, TILE } from '/shared/areamap.mjs';
 import { unpackState } from '/shared/world.mjs';
 import { DS_FAMILIES, DS_TILE } from '/shared/worldds.mjs';
 
@@ -71,9 +71,23 @@ export function feedMap({ target, me, entry, read, state, keys, fight, here, doc
   if (steady === now.zone) live.seeds[now.zone] = now.x === null ? live.seeds[now.zone] || [] : [now.x, now.z];
   steady = now.zone;
   if (same) return;
+  if (live.zone !== now.zone || now.x === null) live.at = null;
   Object.assign(live, { zone: now.zone, x: now.x, z: now.z, y: now.y, flags, work, hms: now.hms });
   clearTimeout(saveTimer);
   saveTimer = setTimeout(save, SAVE_MS);
+  tell();
+}
+
+/** Between two of those reads, ten times a second: the steps on the map feedMap() found, so that it moves along smoothly. */
+export function stepMap({ target, me, entry, read }) {
+  if (!live?.flags || live.key !== mapKeyOf(target, me)) return;
+  const now = readMapSpot(entry, read);
+  if (!now || now.zone !== live.zone || (live.at?.[0] === now.at[0] && live.at[1] === now.at[1])) return;
+  if (live.x !== now.x || live.z !== now.z) {
+    clearTimeout(saveTimer);
+    saveTimer = setTimeout(save, SAVE_MS);
+  }
+  Object.assign(live, { x: now.x, z: now.z, y: now.y, at: now.at });
   tell();
 }
 
@@ -116,6 +130,61 @@ export function matesGone(now) {
   let any = false;
   for (const [slot, m] of mates) if (now - m.at > MATE_GONE_MS) any = mates.delete(slot);
   return any;
+}
+
+/**
+ * Where on the map `m` somebody in `zone` is: in a house or a cave behind one of its doors (rooms behind rooms as well)
+ * → that door, else null.
+ */
+export function doorTo(maps, m, zone) {
+  const by = new Map(maps.map((x) => [x.id, x]));
+  const seen = new Set([m.id]);
+  let rooms = (m.doors || []).map((door) => [door, door.to]);
+  while (rooms.length) {
+    const next = [];
+    for (const [door, id] of rooms) {
+      const room = by.get(id);
+      if (seen.has(id) || !room || room.outside) continue;
+      if (id === zone) return door;
+      seen.add(id);
+      for (const d of room.doors || []) next.push([door, d.to]);
+    }
+    rooms = next;
+  }
+  return null;
+}
+
+/**
+ * What the maps indoors of a place are called: Map id → { kind, n?, room? } – `n` counts the buildings of a kind when the
+ * place has several, `room` the maps behind the same front door (floors, back rooms) when there are more.
+ */
+export function structuresOf(maps, name) {
+  const mine = maps.filter((m) => m.name === name && !m.outside).sort((a, b) => a.id - b.id);
+  const by = new Map(mine.map((m) => [m.id, m]));
+  const front = (m) => (m.doors || []).some((d) => !by.has(d.to));
+  const seen = new Set();
+  const houses = [];
+  for (const m of [...mine.filter(front), ...mine]) {
+    if (seen.has(m.id)) continue;
+    const rooms = [m];
+    seen.add(m.id);
+    // (a cave's parts count on their own: "area 3", whatever leads there)
+    if (m.kind !== 'area') for (const r of rooms) for (const d of r.doors || []) {
+      const next = by.get(d.to);
+      if (!next || next.kind === 'area' || seen.has(d.to)) continue;
+      seen.add(d.to);
+      rooms.push(next);
+    }
+    houses.push(rooms);
+  }
+  houses.sort((a, b) => a[0].id - b[0].id);
+  const out = new Map();
+  for (const rooms of houses) {
+    const { kind } = rooms[0];
+    const same = houses.filter((h) => h[0].kind === kind);
+    rooms.forEach((r, i) => out.set(r.id, { kind, ...(same.length > 1 && { n: same.indexOf(rooms) + 1 }), ...(rooms.length > 1 && { room: i + 1 }) }));
+  }
+  return out;
 }
 
 export const matesNow = () => [...mates.values()].sort((a, b) => (a.slot < b.slot ? -1 : 1));
@@ -250,7 +319,19 @@ export function shownSpot(state, maps) {
   // (its few steps can reach past the other map's edge: the dot stays on the edge)
   const on = (v, from, size) => Math.max(from, Math.min(from + size * CHUNK - 1, v));
   const known = Number.isInteger(state.x) && Number.isInteger(state.z);
-  return { ...state, zone: part.id, ...(known ? { x: on(state.x + part.x, to.x, to.w), z: on(state.z + part.z, to.z, to.h) } : {}) };
+  const moved = (x, z) => [on(x + part.x, to.x, to.w), on(z + part.z, to.z, to.h)];
+  const [x, z] = known ? moved(state.x, state.z) : [];
+  return { ...state, zone: part.id, ...(known ? { x, z } : {}), ...(state.at ? { at: moved(...state.at) } : {}) };
+}
+
+/**
+ * Where a map of w × h (its first `top` rows are only room for what is tall) lies in a frame of bw × bh at zoom `k` while
+ * it follows `at`: that spot in the middle, but the map stops at its own edge – and one smaller than the frame stands in
+ * the middle of it. → [x, y]
+ */
+export function followView({ at, w, h, top = 0, k, bw, bh }) {
+  const line = (p, from, to, room) => ((to - from) * k <= room ? (room - (from + to) * k) / 2 : Math.min(-from * k, Math.max(room - to * k, room / 2 - p * k)));
+  return [line(at[0], 0, w, bw), line(at[1], Math.max(0, Math.min(top, at[1] - TILE)), h, bh)]; // (up on a cliff at the edge: still in sight)
 }
 
 export const pictureUrl = (src, zone) => `/api/rom/areamap/picture?v=${PICTURES}&zone=${zone}&src=${encodeURIComponent(src)}`;
