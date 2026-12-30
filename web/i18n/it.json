@@ -6023,6 +6023,10 @@
   "map.zoomIn": "Ingrandisci",
   "map.zoomOut": "Riduci",
   "nav.map": "Mappa",
-  "rules.autoBox": "Mettere il mio Pokémon collegato nel PC quando muore il suo compagno",
-  "rules.autoBoxHint": "Appena non sei in lotta né in un menu – mai il tuo ultimo Pokémon in grado di lottare. Solo per il tuo gioco su questo computer; per ora funziona in Bianco 2 (US/Europa) con il lettore veloce."
+  "rules.autoBox": "Metti nel PC un Pokémon collegato quando muore il suo compagno",
+  "rules.autoBoxHint": "Appena si è fuori da lotte e menu – mai l’ultimo Pokémon in grado di lottare. Per ora in Bianco 2 (USA/Europa) con il lettore veloce; negli altri giochi e nelle versioni precedenti di souldew non succede nulla.",
+  "map.miniClose": "Nascondi la mappa piccola",
+  "map.miniNone": "Non c’è una mappa di questo luogo.",
+  "map.miniOpen": "Mappa piccola qui",
+  "rules.sumAutoBox": "Pokémon collegato nel PC"
 }

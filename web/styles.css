@@ -1705,6 +1705,16 @@ html.pad-nav .cart:focus .cart-title { color: var(--focus); }
 .amap-mons li { display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 8px 6px; border-radius: var(--r-m); background: var(--shell-3); font-size: 13px; text-align: center; }
 .amap-mons li.unknown { background: transparent; border: 1px dashed var(--edge); }
 .amap-q { display: grid; place-items: center; width: 56px; height: 56px; font-size: 26px; color: var(--ink-3); }
-.loc-map { align-self: flex-start; }
+.loc-maps { display: flex; flex-wrap: wrap; gap: 4px; }
+/* the small map under the place sign, next to the game */
+.amap-mini { position: relative; flex: none; }
+.amap-mini .amap-stage { height: 240px; }
+.amap-mini .amap-zoom { right: 6px; top: 6px; gap: 4px; }
+.amap-mini .amap-zoom .btn { width: 26px; height: 26px; font-size: 15px; }
+.amap-mini .amap-pin { width: 22px; height: 22px; }
+.amap-mini .amap-pin.wild { width: 24px; height: 24px; }
+.amap-mini .amap-me { width: 14px; height: 14px; }
+.amap-back { position: absolute; left: 6px; bottom: 6px; }
+.amap-mini-none { margin: 0; }
 @media (max-width: 1100px) { .amap { grid-template-columns: minmax(0, 1fr); } .amap-list ul { max-height: 190px; } }
 @media (prefers-reduced-motion: reduce) { .amap-me::after { animation: none; } }

@@ -180,9 +180,10 @@ const Post = () => html`<svg class="loc-post" viewBox="0 0 16 16" width="18" hei
 
 /**
  * The sign. `here` = readHere() result (null: nothing known yet), `live` = the live read is running,
- * `isRun` = show the area status, `game` = the addresses.json entry of the running game.
+ * `isRun` = show the area status, `game` = the addresses.json entry of the running game, `mini` = { on, set } for the small
+ * map under it (the play view only).
  */
-export function LocationSign({ here, live, isRun, game }) {
+export function LocationSign({ here, live, isRun, game, mini = null }) {
   const { doc, manifest, runData, me, navigate } = useApp();
   const [, force] = useState(0);
   const prev = useRef(null);
@@ -210,6 +211,7 @@ export function LocationSign({ here, live, isRun, game }) {
       <b class="loc-name" title=${here.name}>${here.name}</b>
     </div>
     ${isRun && html`<${Status} area=${area} />`}
-    ${navigate && canFollowMap(game) && html`<button type="button" class="btn ghost small loc-map" onClick=${() => navigate('map')}><${Icon} name="map" size=${14} />${t('map.open', 'Open the map')}</button>`}
+    ${navigate && canFollowMap(game) && html`<div class="loc-maps"><button type="button" class="btn ghost small loc-map" onClick=${() => navigate('map')}><${Icon} name="map" size=${14} />${t('map.open', 'Open the map')}</button>
+      ${mini && html`<button type="button" class="btn ghost small loc-mini" aria-expanded=${mini.on} onClick=${() => mini.set(!mini.on)}><${Icon} name=${mini.on ? 'chevUp' : 'chevDown'} size=${14} />${mini.on ? t('map.miniClose', 'Hide the small map') : t('map.miniOpen', 'Small map here')}</button>`}</div>`}
   </section>`;
 }

@@ -24,6 +24,8 @@ import { StatePanel, SaveAge, useSaveGuard, describeState, stateInfo, slotName, 
 import { RunStrip, LinkedPairs, BattlePanel, RulesDrawer, useBattlePanelPrefs } from './session-info.mjs';
 import { AutoBoxer } from '../lib/autobox.mjs';
 import { feedMap, mapGameClosed } from '../lib/areamap.mjs';
+import { MiniMap, miniMapOn, setMiniMap } from './areamap.mjs';
+import { canFollowMap } from '/shared/live/mapstate.mjs';
 import { LocationSign, readHere, nextHere, areaOfHere, musicInfo, loadRomLocations, romSpeciesNow, romDataReady, romMaps3Now, romOwnNow, romDataNow, resetRomData } from './location.mjs';
 import { FeatureCheck, romFeatures } from '/shared/live/features.mjs';
 import { gymCapsFamily, hgssCaps, trialsPassed } from '/shared/routes.mjs';
@@ -1972,6 +1974,13 @@ export function GameSession({ session, mode }) {
     start: discordStart.current,
   } : null);
   const focusGame = () => frame.current?.contentWindow?.focus();
+  // the small map under the place sign (views/areamap.mjs MiniMap)
+  const [mini, setMini] = useState(miniMapOn);
+  const showMini = (on) => {
+    setMiniMap(on);
+    setMini(on);
+    focusGame();
+  };
   // Controller navigation (lib/padnav.mjs): the game owns the controller while it fills the page and plays; pausing it
   // or opening anything over it (a menu, a panel, a prompt on the screen) hands it to the app.
   const padRef = useRef(null);
@@ -2459,10 +2468,13 @@ ${!target.link && html`          ${btn(paused ? 'resume' : 'pause', t('keys.paus
   }, [arrange.editing]);
 
   // ---- the cards ---------------------------------------------------------------------------------------------------
+  // in a battle the small map makes room for the battle's own cards and comes back after it (a catching demo too)
+  const fighting = !!battle || !!demo;
   const placeEl = html`
     ${slow && html`<${SlowChip} slow=${slow} isDs=${isDs} native=${nativeOn} onClose=${() => { setSlow(null); focusGame(); }} />`}
     ${ffHint && html`<${FfScaleChip} hint=${ffHint} onClose=${() => { setFfHint(null); focusGame(); }} onNever=${ffHintNever} />`}
-    <${LocationSign} here=${here} live=${liveState.status === 'live'} isRun=${isRun} game=${liveRef.current?.entry} />`;
+    <${LocationSign} here=${here} live=${liveState.status === 'live'} isRun=${isRun} game=${liveRef.current?.entry} mini=${target.link || fighting ? null : { on: mini, set: showMini }} />
+    ${mini && !fighting && here && full && !target.link && canFollowMap(liveRef.current?.entry) && html`<${MiniMap} target=${target} onDone=${focusGame} />`}`;
   const capEl = isRun && names && html`<${RunStrip} mine=${myParty} onRules=${() => setRulesOpen(true)} />`;
   const battleEl = battle?.enemy && html`<${BattlePanel} battle=${battle} mine=${myParty} gen=${gameGen} game=${liveGame} isRun=${isRun}
     collapsed=${panelPrefs.collapsed} onPrefs=${setPanelPrefs} hitsOpen=${panelPrefs.hits} noMoves=${features?.moves === 'no'} />`;

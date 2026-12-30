@@ -10,13 +10,16 @@
   still lying there, green ones areas whose encounter is still open – which item it is stays a secret. The filter shows
   everything, only what you can reach right now, or only what you can't reach yet: souldew works that out from the maps,
   the story and your HMs.
+- **A small map next to the game:** "Small map here" under the place sign opens it right beside the picture. It follows
+  you, zooms and drags like the big one, and stays open for the next time. During a battle it hides by itself.
 - **Clouds over what's still closed:** places you can't get to yet lie under clouds and have no name in the list. One
   switch takes the clouds off.
 - **Wild Pokémon of an area:** every Pokémon you meet in an area is remembered with its levels and shown under the map;
   the others stay "?".
 - **Auto-box:** when a partner's Pokémon dies, your linked one goes into the PC by itself – as soon as you're out of
-  battles and menus, and never your last Pokémon that can fight. Every player switches it on or off for their own game
-  (Rules › Automatic, on by default). So far in White 2 (US/Europe) with the fast player.
+  battles and menus, and never your last Pokémon that can fight. A rule of the run for everyone, set by the host
+  (Rules › Automatic, on by default). So far in White 2 (US/Europe) with the fast player; for a player whose souldew or
+  game can't do it, nothing happens.
 
 ## 3.3.3
 

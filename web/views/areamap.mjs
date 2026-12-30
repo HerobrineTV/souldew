@@ -8,7 +8,7 @@ import { Icon } from '../lib/icons.mjs';
 import { t } from '../lib/i18n.mjs';
 import { speciesName } from '../lib/data.mjs';
 import { isTogether } from '../lib/run.mjs';
-import { mapKeyOf, useMapState, useMapIndex, useReach, pictureUrl, metAt, encounterAt } from '../lib/areamap.mjs';
+import { mapKeyOf, useMapState, useMapIndex, useReach, shownSpot, pictureUrl, metAt, encounterAt } from '../lib/areamap.mjs';
 import { FOG, CHUNK, TILE, LEVEL, REGION_CELL, areaMapGame } from '/shared/areamap.mjs';
 import { TILT } from '/shared/nsbmd.mjs';
 
@@ -20,6 +20,13 @@ const prefs = () => {
     return { clouds: true, hidden: true, filter: 'all' };
   }
 };
+function keepPrefs(next) {
+  try {
+    localStorage.setItem(PREF, JSON.stringify(next));
+  } catch {
+    // storage blocked: for this visit only
+  }
+}
 const REGION = 'region';
 const MIN_ZOOM = 0.08;
 const MAX_ZOOM = 5;
@@ -94,8 +101,10 @@ function Clouds({ fog, cols, cell, top, w, h }) {
 /**
  * w, h: the picture's size; focus: [x, y] to start at (null: the middle); id: another one starts the view over; `at`: the
  * player's spot, kept in view while `follow`. Pins are children placed in picture pixels; --z undoes the zoom for them.
+ * `close`: how close it starts at a focus (1: a picture pixel per page pixel); `onDone`: after every use of it by mouse (the
+ * small map next to the game gives the keyboard back to the game).
  */
-function Stage({ id, w, h, focus, at, follow, onMoved, label, children }) {
+function Stage({ id, w, h, focus, at, follow, onMoved, label, close = 1, onDone, children }) {
   const box = useRef(null);
   const inner = useRef(null);
   const view = useRef({ x: 0, y: 0, k: 1 });
@@ -139,9 +148,12 @@ function Stage({ id, w, h, focus, at, follow, onMoved, label, children }) {
   useLayoutEffect(() => {
     const whole = fit();
     // a small map fills the frame, a big one starts close enough to read it
-    view.current.k = focus ? Math.min(3, Math.max(whole, 1)) : Math.min(3, whole);
+    view.current.k = focus ? Math.min(3, Math.max(whole, close)) : Math.min(3, whole);
     centre(focus || [w / 2, h / 2]);
   }, [id, w, h]);
+  useEffect(() => {
+    if (follow && at) centre(at);
+  }, [follow]);
   useEffect(() => {
     if (!follow || !at || drag.current) return;
     const b = box.current;
@@ -182,6 +194,7 @@ function Stage({ id, w, h, focus, at, follow, onMoved, label, children }) {
   };
   const up = () => {
     drag.current = null;
+    onDone?.();
   };
   const key = (e) => {
     const step = { ArrowLeft: [60, 0], ArrowRight: [-60, 0], ArrowUp: [0, 60], ArrowDown: [0, -60] }[e.key];
@@ -200,6 +213,7 @@ function Stage({ id, w, h, focus, at, follow, onMoved, label, children }) {
   const act = (fn) => () => {
     onMoved?.();
     fn();
+    onDone?.();
   };
   return html`<div class="amap-frame">
     <div class="amap-stage" ref=${box} tabindex="0" role="group" aria-label=${label} onPointerDown=${down} onPointerMove=${move} onPointerUp=${up} onPointerCancel=${up} onKeyDown=${key}>
@@ -224,7 +238,7 @@ function Picture({ src, w, h }) {
 }
 
 /** One map with its pins. */
-function MapStage({ m, src, top, state, reach, open, view, follow, onMoved, label }) {
+function MapStage({ m, src, top, state, reach, open, view, follow, onMoved, label, close, onDone }) {
   const w = m.w * CHUNK * TILE;
   const h = m.h * CHUNK * TILE + top;
   const px = (x, z, y = 0) => [(x - m.x) * TILE + TILE / 2, (z - m.z) * TILE + TILE / 2 - y * TILT + top];
@@ -233,7 +247,7 @@ function MapStage({ m, src, top, state, reach, open, view, follow, onMoved, labe
   const spots = open ? (reach?.spots || []).filter((s) => wanted(view.filter, reach.wild[s.kind])) : [];
   const covered = view.clouds && (reach ? reach.fog.includes('1') : true);
   const cols = (m.w * CHUNK) / FOG;
-  return html`<${Stage} id=${m.id} w=${w} h=${h} focus=${here} at=${here} follow=${follow} onMoved=${onMoved} label=${label}>
+  return html`<${Stage} id=${m.id} w=${w} h=${h} focus=${here} at=${here} follow=${follow} onMoved=${onMoved} label=${label} close=${close} onDone=${onDone}>
     <${Picture} src=${pictureUrl(src, m.id)} w=${w} h=${h} />
     ${covered && html`<${Clouds} fog=${reach?.fog || '1'.repeat((cols * m.h * CHUNK) / FOG)} cols=${cols} cell=${FOG * TILE} top=${top} w=${w} h=${h} />`}
     ${spots.map((s) => {
@@ -321,6 +335,42 @@ function WildList({ place, total, doc, manifest, me, state, isRun }) {
   </section>`;
 }
 
+// ---- the small map next to the game --------------------------------------------------------------------------------------
+
+/** Is the small map open? Remembered with the map's other settings. */
+export const miniMapOn = () => prefs().mini === true;
+export const setMiniMap = (on) => keepPrefs({ ...prefs(), mini: !!on });
+
+/**
+ * The map the player is on, small, under the place sign (views/play.mjs): it follows them and has the big map's pins,
+ * clouds and filter. `target`: the running game; `onDone`: gives the keyboard back to the game.
+ */
+export function MiniMap({ target, onDone }) {
+  const { doc, manifest, me } = useApp();
+  const raw = useMapState(mapKeyOf(target, me));
+  const index = useMapIndex(target.rom);
+  const reach = useReach(index?.maps ? target.rom : null, raw);
+  const [follow, setFollow] = useState(true);
+  const [view] = useState(prefs); // (its switches are on the big map: opened again, it has them as they are then)
+  const state = shownSpot(raw, index?.maps);
+  const m = index?.maps?.find((x) => x.id === state?.zone);
+  useEffect(() => setFollow(true), [m?.id]);
+  if (!m) {
+    const text = index === undefined ? t('common.loading', 'Loading …') : index?.error || (index ? t('map.miniNone', 'There is no map of this place.') : t('map.unsupported', 'No map for this game yet'));
+    return html`<p class="small muted amap-mini-none" role="status">${text}</p>`;
+  }
+  const name = index.names[m.name];
+  const open = !!target.runId && manifest?.id === target.runId && !!doc && !encounterAt({ doc, manifest, me, place: m.name, name });
+  const again = () => {
+    setFollow(true);
+    onDone?.();
+  };
+  return html`<div class="amap-mini">
+    <${MapStage} m=${m} src=${target.rom} top=${index.top} state=${state} reach=${reach?.[m.id] || null} open=${open} view=${view} follow=${follow} onMoved=${() => setFollow(false)} label=${t('map.of', 'Map: {place}', { place: name })} close=${0.75} onDone=${onDone} />
+    ${!follow && html`<button type="button" class="btn small amap-back" onClick=${again}>${t('map.toMe', 'My position')}</button>`}
+  </div>`;
+}
+
 // ---- the page ------------------------------------------------------------------------------------------------------------
 
 /** What the map shows: the game being played, else the open run – { key, src, title, isRun }. */
@@ -339,11 +389,12 @@ const Empty = ({ title, text }) => html`<div class="empty-state panel"><${Icon} 
 export function AreaMapView() {
   const { doc, manifest, me, route, docVersion } = useApp();
   const target = useMapTarget();
-  const state = useMapState(target?.key);
+  const raw = useMapState(target?.key); // (as the game has it: what is reachable is worked out from that)
   const known = !!target && (!target.code || areaMapGame(target.code));
   const src = known ? target.src : null;
   const index = useMapIndex(src);
-  const reach = useReach(index?.maps ? src : null, state);
+  const reach = useReach(index?.maps ? src : null, raw);
+  const state = shownSpot(raw, index?.maps);
   const [view, setView] = useState(prefs);
   const [pick, setPick] = useState(() => (/^\d+$/.test(route.params.zone || '') ? Number(route.params.zone) : null)); // null: where the player is
   const [follow, setFollow] = useState(true);
@@ -354,11 +405,7 @@ export function AreaMapView() {
   }, [target?.key, route.params.zone]);
   const set = (patch) => setView((v) => {
     const next = { ...v, ...patch };
-    try {
-      localStorage.setItem(PREF, JSON.stringify(next));
-    } catch {
-      // storage blocked: for this visit only
-    }
+    keepPrefs(next);
     return next;
   });
   const isRun = !!target?.runId && manifest?.id === target.runId && !!doc;
@@ -383,7 +430,7 @@ export function AreaMapView() {
       const secret = view.clouds && level !== LEVEL.open;
       const label = secret ? '???' : p.title;
       const shown = (view.filter === 'all' || items > 0 || wild || wanted(view.filter, level)) && (!q || (!secret && p.title.toLowerCase().includes(q)));
-      return { ...p, maps, main: maps[0], level, items, open, wild, wildNow: wildAt === LEVEL.open, secret, label, shown };
+      return { ...p, maps, main: maps.find((m) => !m.part) || maps[0], level, items, open, wild, wildNow: wildAt === LEVEL.open, secret, label, shown };
     });
   }, [index, reach, view, find, docVersion, isRun, me]);
 
@@ -394,7 +441,8 @@ export function AreaMapView() {
 
   const placeOf = (id) => places.find((p) => p.maps.some((m) => m.id === id));
   const hereOk = Number.isInteger(state?.zone) && !!placeOf(state.zone);
-  const zone = pick === REGION ? null : pick !== null && placeOf(pick) ? pick : hereOk ? state.zone : null;
+  const picked = pick === REGION || pick === null ? null : index.maps.find((m) => m.id === pick);
+  const zone = pick === REGION ? null : picked && placeOf(pick) ? picked.part?.id ?? pick : hereOk ? state.zone : null;
   const place = zone === null ? null : placeOf(zone);
   const map = place?.maps.find((m) => m.id === zone);
   const go = (z) => {
@@ -405,11 +453,11 @@ export function AreaMapView() {
     setPick(null);
     setFollow(true);
   };
-  const atMe = pick === null || pick === state?.zone;
+  const atMe = pick === null || (zone !== null && zone === state?.zone);
   // a place's other maps: houses, caves, floors – under clouds only those the player can enter
-  const rooms = place ? place.maps.filter((m) => m.id === zone || !view.clouds || reach?.[m.id]?.level === LEVEL.open) : [];
+  const rooms = place ? place.maps.filter((m) => !m.part).filter((m) => m.id === zone || !view.clouds || reach?.[m.id]?.level === LEVEL.open) : [];
   const roomName = (m) => {
-    const same = place.maps.filter((x) => x.outside === m.outside);
+    const same = place.maps.filter((x) => !x.part && x.outside === m.outside);
     const n = same.indexOf(m) + 1;
     return m.outside ? (same.length > 1 ? t('map.outsideN', 'Outside {n}', { n }) : t('map.outside', 'Outside')) : t('map.insideN', 'Inside {n}', { n });
   };

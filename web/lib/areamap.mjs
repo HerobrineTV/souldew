@@ -5,6 +5,7 @@ import { useState, useEffect } from '/vendor/htm-preact.mjs';
 import { api } from './api.mjs';
 import { readMapState, canFollowMap } from '/shared/live/mapstate.mjs';
 import { areaForPlace, encounter } from './run.mjs';
+import { CHUNK } from '/shared/areamap.mjs';
 
 const STORE = (key) => `sl-areamap-${key}`;
 const SAVE_MS = 4000;
@@ -173,6 +174,18 @@ export function useReach(src, state) {
     };
   }, [stamp]);
   return maps;
+}
+
+/** Where the player is on the maps shown: a map that only repeats another one (`part`, shared/areamap.mjs) counts as that one. */
+export function shownSpot(state, maps) {
+  const part = state && maps?.find((m) => m.id === state.zone)?.part;
+  if (!part) return state;
+  const to = maps.find((m) => m.id === part.id);
+  if (!to) return state;
+  // (its few steps can reach past the other map's edge: the dot stays on the edge)
+  const on = (v, from, size) => Math.max(from, Math.min(from + size * CHUNK - 1, v));
+  const known = Number.isInteger(state.x) && Number.isInteger(state.z);
+  return { ...state, zone: part.id, ...(known ? { x: on(state.x + part.x, to.x, to.w), z: on(state.z + part.z, to.z, to.h) } : {}) };
 }
 
 export const pictureUrl = (src, zone) => `/api/rom/areamap/picture?zone=${zone}&src=${encodeURIComponent(src)}`;

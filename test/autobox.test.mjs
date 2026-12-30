@@ -14,10 +14,9 @@ registerHooks({
     return next(spec, ctx);
   },
 });
-const stored = new Map();
-globalThis.localStorage = { getItem: (k) => stored.get(k) ?? null, setItem: (k, v) => stored.set(k, String(v)) };
-const { boxDue, AutoBoxer, autoBoxOn, setAutoBox } = await import('../web/lib/autobox.mjs');
+const { boxDue, AutoBoxer } = await import('../web/lib/autobox.mjs');
 const { RunDoc } = await import('../web/lib/doc.mjs');
+const { rules } = await import('../web/lib/run.mjs');
 
 const ENTRY = { id: 'white2_us', gen: 5 };
 const CORE = 0x0221e424;
@@ -138,18 +137,19 @@ test('who has to go: linked to a partner’s dead Pokémon and in the team', () 
   assert.deepEqual(boxDue(null, manifest, 'p1', [key(2)]), []);
 });
 
-test('the switch is on by default, per run, and off means nothing is touched', async () => {
-  assert.equal(autoBoxOn('abcd1234'), true);
+test('the rule of the run: on by default, and off means nothing is touched', async () => {
   const g = game([mon(1), mon(2)]);
-  const o = (now) => ({ doc: run(), manifest, me: 'p1', keys: g.team(), entry: ENTRY, state: { partyAddr: CORE }, io: g.io, now });
-  setAutoBox('abcd1234', false);
-  assert.equal(autoBoxOn('abcd1234'), false);
-  assert.equal(autoBoxOn('ffff0000'), true);
+  const doc = run();
+  assert.equal(rules(doc, manifest).autoBox, true, 'also in a run from before it');
+  doc.set('rules', { ...(doc.get('rules') || {}), autoBox: false });
+  const o = (now) => ({ doc, manifest, me: 'p1', keys: g.team(), entry: ENTRY, state: { partyAddr: CORE }, io: g.io, now });
   const b = new AutoBoxer();
   assert.equal(await b.tick(o(1000)), null);
   assert.equal(await b.tick(o(9000)), null);
   assert.equal(g.writes, 0);
-  setAutoBox('abcd1234', true);
+  doc.set('rules', { ...doc.get('rules'), autoBox: true });
+  await b.tick(o(10000));
+  assert.ok((await b.tick(o(20000))).boxed);
 });
 
 test('in the live loop: waits for the field to stay free, then boxes and writes the log', async () => {

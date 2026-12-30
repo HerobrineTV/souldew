@@ -1,25 +1,8 @@
-// Auto-box (shared/live/autobox.mjs): a partner's Pokémon died, so this player's linked one goes into the PC. Here: the
-// switch, who has to go, and when it is tried. Everything it changes is in this player's own game – so the switch is
-// each player's own, kept per run on this computer, and works whoever hosts the run and whatever version they play.
+// Auto-box (shared/live/autobox.mjs): a partner's Pokémon died, so this player's linked one goes into the PC. Here: who has
+// to go, and when it is tried. Whether it happens is a rule of the run (`autoBox`, shared/rules.mjs: the host's, on by
+// default); each app does it in its own player's game only.
 import { boxMon, canAutoBox, onField } from '/shared/live/autobox.mjs';
-import { encounter, slotsOf, isTogether, logLine, msg } from './run.mjs';
-
-const KEY = (runId) => `sl-autobox-${runId}`;
-/** Is auto-box on for this run on this computer? (default: on) */
-export function autoBoxOn(runId) {
-  try {
-    return localStorage.getItem(KEY(runId)) !== 'false';
-  } catch {
-    return true;
-  }
-}
-export function setAutoBox(runId, on) {
-  try {
-    localStorage.setItem(KEY(runId), on ? 'true' : 'false');
-  } catch {
-    // storage blocked: it stays on
-  }
-}
+import { encounter, slotsOf, isTogether, logLine, msg, rules } from './run.mjs';
 
 /**
  * The player's Pokémon in the team (`keys`) whose group died because of a partner's: [{ area, key, species, nickname,
@@ -55,7 +38,7 @@ export class AutoBoxer {
    */
   async tick(o) {
     const now = o.now ?? Date.now();
-    if (this.busy || o.linked || o.paused || !canAutoBox(o.entry) || !autoBoxOn(o.manifest?.id)) return null;
+    if (this.busy || o.linked || o.paused || !canAutoBox(o.entry) || !o.doc || !o.manifest || rules(o.doc, o.manifest).autoBox === false) return null;
     const [due] = boxDue(o.doc, o.manifest, o.me, o.keys);
     if (!due) return null;
     if (!onField(o.entry, o.io.read)) {

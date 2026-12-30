@@ -824,6 +824,7 @@ const switchLabels = (n) => ({
   autoAssign: msg('rules.autoAssign', 'Enter new catches automatically'),
   autoDeath: n > 2 ? msg('rules.autoDeathGroup', 'A linked Pokémon that faints (live) kills its whole group automatically')
     : msg('rules.autoDeath', 'A linked Pokémon that faints (live) kills the pair automatically'),
+  autoBox: msg('rules.autoBox', 'Put a linked Pokémon into the PC when its partner dies'),
   startAtBalls: msg('rules.balls', 'Nothing counts before your first Poké Balls'),
   linkTrades: msg('rules.linkTrades', 'Trades between us (link)'),
   linkBattles: msg('rules.linkBattles', 'Battles between us (link)'),

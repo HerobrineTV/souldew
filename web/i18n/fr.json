@@ -6023,6 +6023,10 @@
   "map.zoomIn": "Agrandir",
   "map.zoomOut": "Réduire",
   "nav.map": "Carte",
-  "rules.autoBox": "Mettre mon Pokémon lié dans le PC quand son partenaire meurt",
-  "rules.autoBoxHint": "Dès que tu n’es ni en combat ni dans un menu – jamais ton dernier Pokémon capable de combattre. Seulement pour ton jeu sur cet ordinateur ; marche pour l’instant dans Blanc 2 (US/Europe) avec le lecteur rapide."
+  "rules.autoBox": "Mettre un Pokémon lié dans le PC quand son partenaire meurt",
+  "rules.autoBoxHint": "Dès qu’on n’est plus en combat ni dans un menu – jamais le dernier Pokémon capable de combattre. Pour l’instant dans Blanche 2 (US/Europe) avec le lecteur rapide ; dans les autres jeux et les anciennes versions de souldew, rien ne se passe.",
+  "map.miniClose": "Masquer la petite carte",
+  "map.miniNone": "Il n’y a pas de carte de ce lieu.",
+  "map.miniOpen": "Petite carte ici",
+  "rules.sumAutoBox": "Pokémon lié dans le PC"
 }

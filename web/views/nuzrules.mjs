@@ -9,7 +9,6 @@ import { moneyText } from '/shared/linkbattle.mjs';
 import { RULE_PRESETS, presetOf } from '../lib/run.mjs';
 import { LIVES_DEFAULT, LIVES_MIN, LIVES_MAX, clampLives } from '/shared/lives.mjs';
 import { CHEAT_GROUPS, cheatGroups, cheatSetOf } from '/shared/rules.mjs';
-import { autoBoxOn, setAutoBox } from '../lib/autobox.mjs';
 import { ClockRule } from './clockmenu.mjs';
 import { modeNames } from './modes.mjs';
 
@@ -440,17 +439,9 @@ export function SoulLinkAuto({ value: r, onChange, players: n = 2, solo = false,
       hint=${t('rules.autoAssignHint', 'Based on where they were caught. Unclear cases land in the inbox.')} />
     ${!solo && html`<${RuleCheck} checked=${r.autoDeath} onChange=${(v) => set({ autoDeath: v })} disabled=${disabled}
       label=${n > 2 ? t('rules.autoDeathGroup', 'A linked Pokémon that faints (live) kills its whole group automatically') : t('rules.autoDeath', 'A linked Pokémon that faints (live) kills the pair automatically')} />`}
+    ${!solo && html`<${RuleCheck} checked=${r.autoBox} onChange=${(v) => set({ autoBox: v })} disabled=${disabled} label=${t('rules.autoBox', 'Put a linked Pokémon into the PC when its partner dies')}
+      hint=${t('rules.autoBoxHint', 'As soon as the player is out of battles and menus – never their last Pokémon that can fight. Works in White 2 (US/Europe) with the fast player so far; in other games and older versions of souldew nothing happens.')} />`}
   </div>`;
-}
-
-/**
- * Auto-box (web/lib/autobox.mjs): each player's own switch, for their own game on this computer – the host doesn't set it,
- * so it is never greyed out.
- */
-export function AutoBoxSwitch({ runId }) {
-  const [on, setOn] = useState(() => autoBoxOn(runId));
-  return html`<${RuleCheck} checked=${on} onChange=${(v) => { setAutoBox(runId, v); setOn(v); }} label=${t('rules.autoBox', 'Put my linked Pokémon into the PC when its partner dies')}
-    hint=${t('rules.autoBoxHint', 'As soon as you’re out of battles and menus – never your last Pokémon that can fight. Only for your game on this computer; works in White 2 (US/Europe) with the fast player so far.')} />`;
 }
 
 /**

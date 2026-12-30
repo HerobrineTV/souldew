@@ -226,16 +226,37 @@ export function speciesCounts(t) {
 
 /**
  * Every map with a place name: [{ id (zone), name (place), items, wild, w, h (in cells), x, z (its corner, in tiles),
- * region (part of the whole region's ground), outside (under the sky) }].
+ * region (part of the whole region's ground), outside (under the sky), part (only: shown on another map, partOf) }].
  */
 export function mapList(t) {
   const out = [];
   for (const z of t.zones) {
     const c = z.name && t.names[z.name] ? zoneCells(t, z.id) : null;
     if (!c) continue;
-    out.push({ id: z.id, name: z.name, parent: z.parent, items: z.items.length, wild: wildOf(t, z.id), w: c.w, h: c.h, x: c.x * CHUNK, z: c.z * CHUNK, region: z.matrix === 0, outside: !!t.areas[z.area * 10 + 6] });
+    out.push({ id: z.id, name: z.name, parent: z.parent, items: z.items.length, wild: wildOf(t, z.id), w: c.w, h: c.h, x: c.x * CHUNK, z: c.z * CHUNK, region: z.matrix === 0, outside: isOutside(t, z) });
+    const part = partOf(t, z, c);
+    if (part) out.at(-1).part = part;
   }
   return out;
+}
+const isOutside = (t, z) => !!t.areas[z.area * 10 + 6];
+
+/**
+ * A map that only repeats another one of its place: { id, x, z } – that map, and what to add to a spot (in tiles) to find
+ * it there –, else null. The game has two kinds: the few steps in front of a place that is a map of its own, with that
+ * place's landscape built once more behind them as a backdrop (Floccesy Ranch), and the same ground used twice, one of
+ * them empty (the Pokémon League). Both hold nothing and nobody – a map with an item or a person on it always stays.
+ */
+function partOf(t, z, c) {
+  if (!isOutside(t, z) || z.items.length || z.people.length || z.triggers.length) return null;
+  const same = (o) => o && o.id !== z.id && o.name === z.name && isOutside(t, o);
+  const twin = t.zones.find((o) => same(o) && o.matrix === z.matrix && !matrixOf(t, z.matrix).own && o.people.length);
+  if (twin) return { id: twin.id, x: 0, z: 0 };
+  const [first] = z.warps;
+  const main = first && z.warps.every((w) => w.to === first.to) ? t.zones[first.to] : null;
+  const there = main?.warps[first.at];
+  if (!same(main) || !there || (zoneCells(t, main.id)?.cells.length || 0) <= c.cells.length) return null;
+  return { id: main.id, x: there.x - first.x, z: there.z - first.z };
 }
 
 // ---- how far the player gets ---------------------------------------------------------------------------------------------

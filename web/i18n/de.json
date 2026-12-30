@@ -6023,6 +6023,10 @@
   "map.zoomIn": "Vergrößern",
   "map.zoomOut": "Verkleinern",
   "nav.map": "Karte",
-  "rules.autoBox": "Mein verlinktes Pokémon in den PC legen, wenn sein Partner stirbt",
-  "rules.autoBoxHint": "Sobald du weder im Kampf noch in einem Menü bist – nie dein letztes kampffähiges Pokémon. Gilt nur für dein Spiel auf diesem Computer; geht bisher in Weiß 2 (US/Europa) mit dem schnellen Player."
+  "rules.autoBox": "Verlinktes Pokémon in den PC legen, wenn sein Partner stirbt",
+  "rules.autoBoxHint": "Sobald man weder im Kampf noch in einem Menü ist – nie das letzte kampffähige Pokémon. Geht bisher in Weiß 2 (US/Europa) mit dem schnellen Player; in anderen Spielen und älteren souldew-Versionen passiert nichts.",
+  "map.miniClose": "Kleine Karte ausblenden",
+  "map.miniNone": "Von diesem Ort gibt es keine Karte.",
+  "map.miniOpen": "Kleine Karte hier",
+  "rules.sumAutoBox": "Verlinktes Pokémon in den PC"
 }

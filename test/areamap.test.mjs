@@ -19,7 +19,7 @@ registerHooks({
   },
 });
 const { areaMapFor, stateInput } = await import('../server/lib/areamap.mjs');
-const { withMet, metAt, encounterAt } = await import('../web/lib/areamap.mjs');
+const { withMet, metAt, encounterAt, shownSpot } = await import('../web/lib/areamap.mjs');
 const { RunDoc } = await import('../web/lib/doc.mjs');
 
 const rom = b2w2Rom();
@@ -54,6 +54,25 @@ test('the maps: places by name, how many items and wild Pokémon – never which
   assert.deepEqual(regionMap(T), { w: 2, h: 1, cells: [{ x: 0, z: 0, zone: 1 }, { x: 1, z: 0, zone: 2 }] });
   const all = JSON.stringify([list, speciesCounts(T), regionMap(T), mapState(T, { seeds: START, ...events(closed) }), T.zones]);
   for (const n of [...SECRET_ITEMS, ...SECRET_SPECIES]) assert.ok(!new RegExp(`\\b${n}\\b`).test(all), `${n} got out`);
+});
+
+test('a map that only repeats another one of its place is shown as that one', () => {
+  const t = openAreaMap(b2w2Rom());
+  t.areas = Uint8Array.from(t.areas, (v, i) => (i === 6 ? 1 : v)); // (everything under the sky)
+  t.zones[1].warps[0] = { ...t.zones[1].warps[0], x: 3, z: 1 };
+  assert.ok(mapList(t).every((m) => !m.part), 'an item or a person on it: a map of its own');
+  Object.assign(t.zones[3], { items: [], people: [] });
+  assert.ok(mapList(t).every((m) => !m.part), 'as big as the other one: no way in');
+  t.zones[1].matrix = 9;
+  t.byMatrix.set(9, { w: 2, h: 1, own: false, cells: [{ x: 0, z: 0, map: 0, zone: null }, { x: 1, z: 0, map: 1, zone: null }] });
+  const maps = mapList(t);
+  assert.deepEqual(maps.find((m) => m.id === 3).part, { id: 1, x: 1, z: -2 });
+  assert.equal(maps.filter((m) => m.part).length, 1);
+  assert.deepEqual(shownSpot({ zone: 3, x: 5, z: 1, flags: 'f' }, maps), { zone: 1, x: 6, z: 0, flags: 'f' }, 'kept on the map');
+  assert.deepEqual(shownSpot({ zone: 3, x: null, z: null }, maps), { zone: 1, x: null, z: null });
+  const at = { zone: 1, x: 5, z: 1 };
+  assert.equal(shownSpot(at, maps), at);
+  assert.equal(shownSpot(null, maps), null);
 });
 
 test('a story trigger closes the way until its variable moved on', () => {

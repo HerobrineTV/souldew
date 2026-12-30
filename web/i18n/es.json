@@ -6023,6 +6023,10 @@
   "map.zoomIn": "Acercar",
   "map.zoomOut": "Alejar",
   "nav.map": "Mapa",
-  "rules.autoBox": "Dejar mi Pokémon vinculado en el PC cuando muere su pareja",
-  "rules.autoBoxHint": "En cuanto no estés en combate ni en un menú; nunca tu último Pokémon que pueda luchar. Solo para tu juego en este ordenador; por ahora funciona en Blanco 2 (EE. UU./Europa) con el reproductor rápido."
+  "rules.autoBox": "Guardar en el PC un Pokémon vinculado cuando muere su compañero",
+  "rules.autoBoxHint": "En cuanto se está fuera de combates y menús; nunca el último Pokémon que puede luchar. De momento en Blanco 2 (EE. UU./Europa) con el reproductor rápido; en otros juegos y en versiones antiguas de souldew no pasa nada.",
+  "map.miniClose": "Ocultar el mapa pequeño",
+  "map.miniNone": "No hay mapa de este lugar.",
+  "map.miniOpen": "Mapa pequeño aquí",
+  "rules.sumAutoBox": "Pokémon vinculado al PC"
 }
