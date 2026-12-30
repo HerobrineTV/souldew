@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { registerHooks } from 'node:module';
 import { openAreaMap, mapList, mapState, regionMap, speciesCounts, drawMap, entrances, EVENT, HMS, LEVEL, TOP } from '../shared/areamap.mjs';
+import { PICTURES } from '../shared/mappictures.mjs';
 import { readModel } from '../shared/nsbmd.mjs';
 import { readMapState, canFollowMap } from '../shared/live/mapstate.mjs';
 import { b2w2Rom, FLAG, STORY_VAR, SECRET_ITEMS, SECRET_SPECIES } from './fixtures/b2w2map.mjs';
@@ -20,7 +21,7 @@ registerHooks({
   },
 });
 const { areaMapFor, stateInput } = await import('../server/lib/areamap.mjs');
-const { withMet, metAt, encounterAt, shownSpot } = await import('../web/lib/areamap.mjs');
+const { withMet, metAt, encounterAt, shownSpot, pictureUrl } = await import('../web/lib/areamap.mjs');
 const { RunDoc } = await import('../web/lib/doc.mjs');
 
 const rom = b2w2Rom();
@@ -217,6 +218,11 @@ test('the server: worker, pictures kept, no maps for other games, a file that is
   writeFileSync(other, b2w2Rom({ code: 'IRAO' }));
   assert.equal(await areaMapFor({ file: other }, { what: 'index' }, { cacheDir }), null);
   await assert.rejects(areaMapFor({ file: join(dir, 'none.nds') }, { what: 'index' }, { cacheDir }), (e) => e.status === 404);
+});
+
+test('a picture’s address changes with how pictures are drawn: the browser keeps no old ones', () => {
+  const q = new URL(pictureUrl('/api/rom?x=1&y=2', 445), 'http://x').searchParams;
+  assert.deepEqual([q.get('v'), q.get('zone'), q.get('src')], [String(PICTURES), '445', '/api/rom?x=1&y=2']);
 });
 
 test('what the page sends is taken only as far as it makes sense', () => {

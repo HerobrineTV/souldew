@@ -8,8 +8,8 @@ import { createHash } from 'node:crypto';
 import { Worker } from 'node:worker_threads';
 import { resolveId } from './library.mjs';
 import { httpError } from './fsutil.mjs';
+import { PICTURES } from '../../shared/mappictures.mjs';
 
-const VERSION = 2; // bump when a picture would look different (shared/areamap.mjs, shared/nsbmd.mjs)
 const TIMEOUT_MS = 60000;
 const IDLE_MS = 5 * 60000;
 const KEEP_GAMES = 6; // folders of pictures kept (a few MB each); the least recently made go first
@@ -93,7 +93,7 @@ export async function areaMapFor(source, ask, { cacheDir }) {
     throw httpError(404, 'Game file not found', 'romNotFound');
   }
   const picture = ask.what === 'region' || ask.what === 'picture';
-  const hash = createHash('sha1').update(`${VERSION}|${key}`).digest('hex');
+  const hash = createHash('sha1').update(`${PICTURES}|${key}`).digest('hex');
   const file = picture && cacheDir ? join(cacheDir, 'areamap', hash, `${ask.what === 'region' ? 'region' : ask.zone}.png`) : null;
   if (file && existsSync(file)) return readFileSync(file);
   let result;

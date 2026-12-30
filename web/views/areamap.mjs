@@ -231,9 +231,10 @@ const spot = (x, y) => `left:${x}px;top:${y}px`;
 
 /** The rendered picture; a word while it is drawn. */
 function Picture({ src, w, h }) {
-  const [st, setSt] = useState('');
-  useEffect(() => setSt(''), [src]);
-  return html`<img key=${src} class="amap-pic" src=${src} width=${w} height=${h} alt="" draggable=${false} onLoad=${() => setSt('ok')} onError=${() => setSt('bad')} />
+  // (kept with its address: a picture from the browser's cache is there before an effect could start the word over)
+  const [done, setDone] = useState(null);
+  const st = done?.src === src ? done.st : '';
+  return html`<img key=${src} class="amap-pic" src=${src} width=${w} height=${h} alt="" draggable=${false} onLoad=${() => setDone({ src, st: 'ok' })} onError=${() => setDone({ src, st: 'bad' })} />
     ${st !== 'ok' && html`<span class="amap-wait" style=${spot(w / 2, h / 2)} role="status">${st === 'bad' ? t('map.pictureFailed', 'This map couldn’t be drawn') : t('map.drawing', 'Drawing the map …')}</span>`}`;
 }
 

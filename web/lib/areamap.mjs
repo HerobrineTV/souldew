@@ -1,6 +1,7 @@
 // The area map's data in the page (web/views/areamap.mjs shows it): what the live loop reads from the running game
 // (shared/live/mapstate.mjs) is kept here – and on this computer, so the map also opens while the game is closed –, and
 // the server draws the maps and works out how far the player gets (GET/POST /api/rom/areamap, shared/areamap.mjs).
+import { PICTURES } from '/shared/mappictures.mjs';
 import { useState, useEffect } from '/vendor/htm-preact.mjs';
 import { api } from './api.mjs';
 import { readMapState, canFollowMap } from '/shared/live/mapstate.mjs';
@@ -188,4 +189,4 @@ export function shownSpot(state, maps) {
   return { ...state, zone: part.id, ...(known ? { x: on(state.x + part.x, to.x, to.w), z: on(state.z + part.z, to.z, to.h) } : {}) };
 }
 
-export const pictureUrl = (src, zone) => `/api/rom/areamap/picture?zone=${zone}&src=${encodeURIComponent(src)}`;
+export const pictureUrl = (src, zone) => `/api/rom/areamap/picture?v=${PICTURES}&zone=${zone}&src=${encodeURIComponent(src)}`;
