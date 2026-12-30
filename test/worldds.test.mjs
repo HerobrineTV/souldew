@@ -7,7 +7,7 @@ import { readFileSync } from 'node:fs';
 import {
   dsWorldTable, dsPointers, dsWatchRanges, dsReadFrame, Displayed, project, billboard, dsPlayer, dsDrawable, dsMapKey,
   dsFacedPartner, parseBtx, btxTexture, btxSheet, findBtx, dsAvatarFrame, dsFollowerFrame, findFollowerTable,
-  findIconPalettes, dsMonIcon, dsAvatarSheets, measureTint, DS_FAMILIES,
+  findIconPalettes, dsMonIcon, dsAvatarSheets, measureTint, DS_FAMILIES, DisplayedByFrame, ds5DataLocation, ds5Zones,
 } from '../shared/worldds.mjs';
 import { packState, unpackState, packExt, changed, Track, DIR, FAMILIES } from '../shared/world.mjs';
 
@@ -440,4 +440,126 @@ test('one overlay per page: a config() while the first start still loads waits f
   assert.deepEqual(a.cfg, { n: 1 });
   assert.equal(await begin({ n: 3 }), a); // (later calls too)
   assert.equal(starts, 1);
+});
+
+// ---- Black 2 / White 2 ----------------------------------------------------------------------------------------------
+// Read from the running White 2 (30 Dec 2026) as the samples above: outdoors, the player at 296, 16, 600, their sprite's
+// top-left at (112, 68) – matched against the picture with an error of 0.6 per channel.
+const WHITE2 = {
+  glb: '0d21000000000000000000000000000000000000102c000000000000000000000000000000000000f8efffff00f0ffff000000000000000009deffff000000000200000000100000000000000000000000000000b8090000b50c0000000000004bf3ffffb80900000080edffcd051d00fa9dd9ff',
+  at: [296, 16.003662109375, 600],
+};
+const GAME = 0x0223b2c0, FIELD5 = 0x02260000, DATA5 = 0x02270000, POS5 = 0x02280100;
+
+/** White 2's RAM with the player on the field: what the overlay follows from the game system on. */
+function white2Ram({ look = 231, zone = 445, dataZone = zone, field = FIELD5 } = {}) {
+  const t = dsWorldTable(entry('white2_us'));
+  const game = new Uint8Array(0x24);
+  game.set(u32le(DATA5, field), 0x1c);
+  const fs = new Uint8Array(0x104);
+  fs.set(u32le(GAME, DATA5), 4);
+  fs.set(u32le(zone), 0xe0);
+  fs.set(u32le(POS5), 0x100);
+  const actor = new Uint8Array(0x44);
+  const d = new DataView(actor.buffer);
+  d.setUint16(0, look, true);
+  d.setUint16(0x38 - 0x2c, 2, true); // (the game counts north, south, west, east from 0)
+  [18, 1, 37].forEach((v, i) => d.setUint16(0x30 + i * 2, v, true));
+  actor.set(u32le(...WHITE2.at.map((v) => v * 4096)), 0x38);
+  const data = u32le(dataZone, (296 << 16) >>> 0, 16 << 16, (600 << 16) >>> 0);
+  return { t, read: ram([[t.glb + 8, hexBytes(WHITE2.glb)], [GAME, game], [FIELD5, fs], [POS5 - 0x38, actor], [DATA5 + 0x114, data]]) };
+}
+
+test('Black 2 / White 2 have a table, one family; Black 2 lies 0x40 lower; Black and White have none', () => {
+  const w = dsWorldTable(entry('white2_us'));
+  const b = dsWorldTable(entry('black2_us'));
+  assert.equal(w.gen, 5);
+  assert.equal(w.fam, DS_FAMILIES.b2w2);
+  assert.equal(FAMILIES.b2w2, DS_FAMILIES.b2w2);
+  assert.deepEqual(b, { ...w, id: 'black2_us', gameSystem: w.gameSystem - 0x40, glb: w.glb - 0x40 });
+  assert.equal(dsWorldTable(entry('black_us')), null);
+  assert.equal(dsWorldTable(entry('white_us')), null);
+  const r = dsWatchRanges(w, { fs: FIELD5, data: DATA5, pos: POS5 });
+  assert.ok(r.length <= 16 && r.reduce((n, x) => n + x[1], 0) <= 512);
+});
+
+test('White 2: from the game system to the player, and their sprite is where the game drew it', () => {
+  const { t, read } = white2Ram();
+  const ptr = dsPointers(t, read);
+  assert.deepEqual(ptr, { fs: FIELD5, data: DATA5, pos: POS5 });
+  const r = dsReadFrame(t, read, ptr);
+  assert.ok(dsDrawable(r));
+  const me = dsPlayer(t, r);
+  assert.deepEqual([me.x, me.y, me.facing, me.kind, me.gender], [296, 600, DIR.W, 'walk', 0]);
+  const bb = billboard(r, me.x, me.h, me.y, 32, 32, t.foot, t.size);
+  assert.ok(Math.abs(bb.x - 112) < 0.6 && Math.abs(bb.y - 68) < 0.6, JSON.stringify(bb));
+  assert.deepEqual(ds5DataLocation(t, read), { map: 445, x: 296, z: 600 });
+  // the girl on her bike
+  const girl = white2Ram({ look: 241 });
+  const g = dsPlayer(girl.t, dsReadFrame(girl.t, girl.read, ptr));
+  assert.deepEqual([g.kind, g.gender], ['bike', 1]);
+  // a battle: the game has no field – no pointers, and with the old ones nothing is drawn
+  const away = white2Ram({ field: 0 });
+  assert.equal(dsPointers(away.t, away.read), null);
+  assert.ok(!dsDrawable(dsReadFrame(away.t, away.read, ptr)));
+});
+
+test('White 2: only zones of the same matrix share a map', () => {
+  const heads = new Uint8Array(48 * 3);
+  [0, 7, 7].forEach((m, i) => { heads[i * 48 + 4] = m; });
+  const mats = [];
+  mats[0] = u32le(1, 34 | (32 << 16)); // names its zones: the overworld
+  mats[7] = u32le(0, 1 | (1 << 16)); // a house's, used by two zones
+  assert.deepEqual(ds5Zones(heads, mats), [[34, 32, 0], [1, 1, 7], [1, 1, 7]]);
+});
+
+test('White 2: the picture shows the reading of three frames before – also where only every other frame comes', () => {
+  const { t, read } = white2Ram();
+  const base = dsReadFrame(t, read, dsPointers(t, read));
+  // walking east from frame 100 on, 2 units every two frames, the camera with the player
+  const at = (no) => {
+    const dx = Math.max(0, Math.floor((no - 98) / 2)) * 2;
+    const C = [...base.C];
+    C[9] -= dx * C[0];
+    return { ...base, C, P: [...base.P], player: { ...base.player, x: base.player.x + dx } };
+  };
+  const all = new DisplayedByFrame();
+  const half = new DisplayedByFrame();
+  for (let no = 90; no < 130; no++) {
+    const x = all.feed(at(no), no).player.x;
+    if (no > 93) assert.equal(x, at(no - 3).player.x, `frame ${no}`);
+  }
+  for (let no = 90; no < 130; no += 2) {
+    const x = half.feed(at(no), no).player.x;
+    if (no > 100) assert.ok(at(no - 4).player.x <= x && x <= at(no - 2).player.x, `frame ${no}: ${x}`);
+  }
+  assert.ok(half.shown.player.x > base.player.x + 20, 'it moves on, it doesn’t freeze');
+  // the sprites' own projection (nearer) is taken back to the field's, whichever came first
+  const d = new DisplayedByFrame();
+  const near = at(0);
+  near.P[14] -= 0.12;
+  d.feed(at(0), 1);
+  assert.equal(d.feed(near, 5).P[14], base.P[14]);
+  // another camera, which doesn't have the player in the middle, is not the field's
+  const other = at(0);
+  other.C = other.C.map((v, i) => (i === 9 ? v + 500 : v));
+  d.feed(other, 9);
+  d.feed(other, 13);
+  assert.deepEqual(d.shown.C, base.C);
+});
+
+test('winter\'s haze: a factor and a lift, measured off the player\'s own sprite', () => {
+  const w = 256;
+  const frame = { w: 4, h: 20, rgba: new Uint8ClampedArray(4 * 20 * 4) };
+  const pic = { w, h: 384, fmt: 0, px: new Uint8Array(w * 384 * 4) };
+  for (let i = 0; i < 80; i++) {
+    const c = [40 + i * 2, 200 - i, 20 + i];
+    frame.rgba.set([...c, 255], i * 4);
+    const [r, g, b] = c.map((v) => Math.round(v * 0.7 + 60));
+    pic.px.set([b, g, r, 255], ((20 + (i >> 2)) * w + 10 + (i & 3)) * 4);
+  }
+  const m = measureTint(pic, frame, 10, 20, null, { haze: true });
+  assert.ok(m.err < 1);
+  for (const v of m.tint) assert.ok(Math.abs(v - 0.7) < 0.02, String(m.tint));
+  for (const v of m.lift) assert.ok(Math.abs(v - 60) < 3, String(m.lift));
 });

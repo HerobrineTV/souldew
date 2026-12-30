@@ -14,6 +14,11 @@
 // picture was drawn with. Measured against the real picture (block matching over 300+ frames while walking, turning
 // and with the camera easing): 0.15 px mean, 0.55 px worst in Platinum's interiors; under a pixel outdoors in HeartGold.
 //
+// Black 2 / White 2 (Gen 5) draw their field the same way and hand the same two matrices to the same engine. There is no
+// symbol map for them, so their objects are found through the one that never moves: the game system (made once at boot),
+// which names the running field, which names the player's position in their field actor. The field names the game system
+// and the game data back – only then is it one (ds5Pointers).
+//
 // This module has no browser in it: the tables, the reads, the projection and the sprites' decoding live here (tests:
 // test/worldds.test.mjs), the overlay in web/lib/worldds.mjs.
 import { DIR } from './world.mjs';
@@ -29,7 +34,7 @@ const inRam = (p) => p >= 0x02000000 && p < 0x02400000;
 export const DS_TILE = 16;
 export const DS_SCREEN = { w: 256, h: 192 };
 /** Game families whose maps share ids and coordinates: Diamond, Pearl and Platinum (map headers 0–558 are the same). */
-export const DS_FAMILIES = { dppt: 21, hgss: 22 };
+export const DS_FAMILIES = { dppt: 21, hgss: 22, b2w2: 23 };
 
 // Gen 4 facing (DIR_NORTH 0, SOUTH 1, WEST 2, EAST 3) → the wire's (shared/world.mjs DIR)
 const FACING = [DIR.N, DIR.S, DIR.W, DIR.E];
@@ -43,6 +48,7 @@ const KIND = { 0: 'walk', 1: 'bike', 2: 'surf' };
  */
 export function dsWorldTable(entry) {
   const w = entry?.world;
+  if (entry?.gen === 5) return ds5WorldTable(entry, w);
   if (!w || entry.gen !== 4 || !w.fieldSystem || !w.g3dGlb || !w.system) return null;
   return {
     gen: 4,
@@ -66,12 +72,132 @@ export function dsWorldTable(entry) {
   };
 }
 
+// ---- Black 2 / White 2 ----------------------------------------------------------------------------------------------
+// The game system (static address: it is the first thing on the heap after boot)
+const GS = { field: 0x20, event: 0x18, data: 0x1c };
+// the field: the game system and the game data it belongs to, its zone, and the address of the position it follows with the
+// camera – the player's, inside their field actor
+const FIELD = { system: 4, data: 8, zone: 0xe0, position: 0x100, size: 0x104 };
+// the player's actor, from that position (x, y, z as fx32): what it looks like (the code of the game's sprite table), the way it
+// faces, and its tile (u16 x, height, z – moves on when a step begins)
+const ACTOR = { look: 0x38, facing: 0x2c, tile: 8 };
+// the game data's own copy of where the player is: u32 zone, then x, y, z – written by other code than the actor
+const DATA_PLAYER = 0x114;
+// looks of the player: on foot, on the bike, surfing (then the poses) – the boy's from 231, the girl's from 240
+const LOOKS = { first: 231, girl: 240, end: 249 };
+
+function ds5WorldTable(entry, w) {
+  if (!w?.gameSystem || !w.g3dGlb) return null;
+  return {
+    gen: 5,
+    id: entry.id,
+    family: w.family,
+    fam: DS_FAMILIES[w.family] || 0,
+    gameSystem: hex(w.gameSystem),
+    glb: hex(w.g3dGlb),
+    off: {},
+    mmodel: w.mmodel,
+    sprites: w.sprites,
+    followers: 'icons',
+    foot: w.billboardFoot,
+    size: w.billboardSize || 1,
+    toward: w.billboardDepth,
+    icons: w.icons || null,
+    screen: DS_SCREEN,
+    zones: null, // (zone → [cells wide, high, matrix], from the ROM: ds5Zones)
+  };
+}
+
+function ds5Pointers(t, read) {
+  const g = read(t.gameSystem, 0x24);
+  if (!ok(g, 0x24)) return null;
+  const fs = u32(g, GS.field);
+  const data = u32(g, GS.data);
+  if (!inRam(fs) || !inRam(data)) return null;
+  const f = read(fs, FIELD.size);
+  if (!ok(f, FIELD.size) || u32(f, FIELD.system) !== t.gameSystem || u32(f, FIELD.data) !== data) return null;
+  const pos = u32(f, FIELD.position);
+  return inRam(pos) ? { fs, data, pos } : null;
+}
+
+function ds5WatchRanges(t, ptr) {
+  const r = [[t.glb + 8, 0x74], [t.gameSystem, 0x24]];
+  if (ptr) r.push([ptr.fs, 12], [ptr.fs + FIELD.zone, 4], [ptr.fs + FIELD.position, 4], [ptr.pos - ACTOR.look, ACTOR.look + 12]);
+  return r;
+}
+
+function ds5ReadFrame(t, read, ptr) {
+  const g = read(t.glb + 8, 0x74);
+  const s = read(t.gameSystem, 0x24);
+  if (!ok(g, 0x74) || !ok(s, 0x24)) return null;
+  const out = { ...matrices(g), fc: 1, keys: 0, field: false };
+  if (!ptr || u32(s, GS.field) !== ptr.fs || u32(s, GS.data) !== ptr.data) return out;
+  const f = read(ptr.fs, 12);
+  const z = read(ptr.fs + FIELD.zone, 4);
+  const p = read(ptr.fs + FIELD.position, 4);
+  const a = read(ptr.pos - ACTOR.look, ACTOR.look + 12);
+  if (!ok(f, 12) || !ok(z, 4) || !ok(p, 4) || !ok(a, ACTOR.look + 12)) return out;
+  if (u32(f, FIELD.system) !== t.gameSystem || u32(p, 0) !== ptr.pos) return out;
+  const o = ACTOR.look;
+  const look = u16(a, 0);
+  const own = look >= LOOKS.first && look < LOOKS.end;
+  const girl = own && look >= LOOKS.girl;
+  const pose = own ? look - (girl ? LOOKS.girl : LOOKS.first) : 0;
+  const map = u32(z, 0);
+  return {
+    ...out,
+    follow: null,
+    field: true,
+    task: u32(s, GS.event),
+    running: 1,
+    parent: 1,
+    child: 0,
+    map,
+    matrix: t.zones?.[map] || null,
+    player: {
+      facing: u16(a, o - ACTOR.facing),
+      tx: u16(a, o - ACTOR.tile),
+      ty: u16(a, o - ACTOR.tile + 2),
+      tz: u16(a, o - ACTOR.tile + 4),
+      x: fx(a, o),
+      y: fx(a, o + 4),
+      z: fx(a, o + 8),
+      state: pose <= 2 ? pose : 0,
+      gender: girl ? 1 : 0,
+    },
+  };
+}
+
+/** Where Black 2 / White 2's game data say the player is – { map, x, z } (the self-check's second opinion) or null. */
+export function ds5DataLocation(t, read) {
+  const g = read(t.gameSystem, 0x24);
+  const data = ok(g, 0x24) ? u32(g, GS.data) : 0;
+  const p = inRam(data) ? read(data + DATA_PLAYER, 16) : null;
+  return ok(p, 16) ? { map: u32(p, 0), x: s32(p, 4) >> 16, z: s32(p, 12) >> 16 } : null;
+}
+
+/**
+ * Which matrix each zone of a Black 2 / White 2 ROM lies in, as dsReadFrame's `matrix`: [cells wide, high, id]. Only a
+ * matrix that names its zones itself (the overworld) is one map of many; every other one belongs to the zone that uses
+ * it, however big – several houses share theirs. `heads`: the zone headers (a/0/1/2), `mats`: the matrices (a/0/0/9).
+ */
+export function ds5Zones(heads, mats) {
+  const out = [];
+  for (let o = 0; o + 48 <= (heads?.length || 0); o += 48) {
+    const id = u16(heads, o + 4);
+    const m = mats?.[id];
+    out.push(m?.length >= 8 && u32(m, 0) === 1 ? [u16(m, 4), u16(m, 6), id] : [1, 1, id]);
+  }
+  return out;
+}
+
 /**
  * The heap objects of the field as the RAM mirror has them now: { fs, obj (the player's MapObject), pav, loc, mm, pm }
  * or null (no field: the title screen, a battle's own program in D/P). They move whenever a map is loaded – the
  * overlay asks again now and then and watches the new addresses.
  */
 export function dsPointers(t, read) {
+  if (t.gen === 5) return ds5Pointers(t, read);
   const p = read(t.fieldSystem, 4);
   if (!ok(p, 4)) return null;
   const fs = u32(p, 0);
@@ -104,6 +230,7 @@ export function dsPointers(t, read) {
  */
 export function dsWatchRanges(t, ptr) {
   if (!t) return [];
+  if (t.gen === 5) return ds5WatchRanges(t, ptr);
   const r = [
     [t.glb + 8, 0x74], // projMtx (4×4), mtxmode, cameraMtx (4×3)
     [t.system + 0x2c, 0x10], // vblankCounter, frameCounter, buttonMode, heldKeysRaw
@@ -120,20 +247,26 @@ export function dsWatchRanges(t, ptr) {
 
 const fx = (b, o) => s32(b, o) / 4096;
 
+/** The two matrices from NNS_G3dGlb's bytes at +8 (projMtx 4×4, the matrix mode, cameraMtx 4×3). */
+function matrices(g) {
+  const P = [];
+  for (let i = 0; i < 16; i++) P.push(fx(g, i * 4));
+  const C = [];
+  for (let i = 0; i < 12; i++) C.push(fx(g, 0x44 + i * 4));
+  return { P, C };
+}
+
 /**
  * One picture's reading: { fc, vb, keys, P, C (matrices), field, task, running, child, map, matrix: [w, h, id],
  * player: { tx, ty, tz, x, y, z, facing, state, gender } } – `ptr` the pointers it was watched with. Null while the
  * bytes aren't there; `field: false` when there is no field to draw on.
  */
 export function dsReadFrame(t, read, ptr) {
+  if (t.gen === 5) return ds5ReadFrame(t, read, ptr);
   const g = read(t.glb + 8, 0x74);
   const s = read(t.system + 0x2c, 0x10);
   if (!ok(g, 0x74) || !ok(s, 0x10)) return null;
-  const P = [];
-  for (let i = 0; i < 16; i++) P.push(fx(g, i * 4));
-  const C = [];
-  for (let i = 0; i < 12; i++) C.push(fx(g, 0x44 + i * 4));
-  const out = { vb: u32(s, 0), fc: u32(s, 4), keys: u32(s, 0x0c), P, C, field: false };
+  const out = { vb: u32(s, 0), fc: u32(s, 4), keys: u32(s, 0x0c), ...matrices(g), field: false };
   const fp = read(t.fieldSystem, 4);
   if (!ptr || !ok(fp, 4) || u32(fp, 0) !== ptr.fs) return out;
   const f = read(ptr.fs, 0x70);
@@ -212,6 +345,52 @@ export class Displayed {
 }
 
 /**
+ * The same for Black 2 / White 2, by the numbers of the frames: their picture shows a turn's camera and positions three
+ * frames after they appeared in RAM (measured while walking) – also on a slow computer, where only every other frame comes.
+ * Two things pass through NNS_G3dGlb besides the field's matrices: another camera now and then – the field's has the
+ * player near the middle of the picture –, and the projection its sprites are drawn with, the field's but for one number
+ * (P[14]) that brings them nearer. The one furthest away of the two is the field's; whichever was read, it is used.
+ */
+export class DisplayedByFrame {
+  constructor({ lag = 3, keep = 6 } = {}) {
+    this.lag = lag;
+    this.keep = keep;
+    this.field = new Map(); // (a projection without P[14] → the field's P[14])
+    this.reset();
+  }
+  feed(r, frameNo = null) {
+    if (!r) return this.shown;
+    const no = frameNo ?? this.no + 1;
+    if (no < this.no) this.q = []; // (a loaded state, a restart)
+    this.no = no;
+    if (r.field && !cameraOnPlayer(r)) return this.shown;
+    const lens = `${r.P[0]}:${r.P[5]}:${r.P[10]}`;
+    const z = Math.max(this.field.get(lens) ?? -Infinity, r.P[14]);
+    this.field.set(lens, z);
+    r.P[14] = z;
+    const last = this.q.at(-1);
+    if (!last || (!sameReading(last.r, r) && no - last.at > 1)) this.q.push({ r, at: no });
+    else last.r = r; // (the same turn: standing, or its work was still under way the frame before)
+    if (this.q.length > this.keep) this.q.shift();
+    return this.shown;
+  }
+  get shown() {
+    for (let i = this.q.length - 1; i >= 0; i--) if (this.q[i].at <= this.no - this.lag) return this.q[i].r;
+    return this.q[0]?.r ?? null;
+  }
+  reset() {
+    this.q = [];
+    this.no = 0;
+  }
+}
+const sameReading = (a, b) => a.field === b.field && a.map === b.map && a.player?.x === b.player?.x && a.player?.y === b.player?.y && a.player?.z === b.player?.z
+  && a.C.every((v, i) => v === b.C[i]) && a.P.every((v, i) => v === b.P[i]);
+function cameraOnPlayer(r) {
+  const p = project(r, r.player.x, r.player.y, r.player.z);
+  return !!p && Math.abs(p.x - DS_SCREEN.w / 2) < 32 && Math.abs(p.y - DS_SCREEN.h / 2) < 48;
+}
+
+/**
  * A world point on the top screen, as the geometry engine puts it there: { x, y (picture px), w (clip w), s (how
  * many pixels one world unit covers at that depth – a billboard's scale) } or null behind the camera.
  */
@@ -231,11 +410,12 @@ export function project(m, x, y, z) {
 /**
  * Where the game draws a 32×32 billboard standing at a world point (measured on the player: centred, its bottom `foot`
  * pixels below the projected point at scale 1 – Platinum 4, HeartGold 5): its top-left and size on the picture, or null.
+ * `size`: world units per pixel of the sheet (1 in Gen 4).
  */
-export function billboard(m, x, y, z, w = 32, h = 32, foot = 4) {
+export function billboard(m, x, y, z, w = 32, h = 32, foot = 4, size = 1) {
   const p = project(m, x, y, z);
   if (!p) return null;
-  const k = p.s;
+  const k = p.s * size;
   return { x: p.x - (w / 2) * k, y: p.y - (h - foot) * k, w: w * k, h: h * k, k, foot: p.y + foot * k, cx: p.x };
 }
 
@@ -371,12 +551,17 @@ export function findBtx(files, name) {
  * Which frame of a player's sheet shows (wire facing, walking/running, the distance walked in world units): the
  * walking sheets have four frames per direction (north, south, west, east: standing, step, standing, step), a
  * running half after them (frames 16–31) when the sheet has it; bikes 24 frames, surfing 4 (one per direction).
+ * Black 2 / White 2's have three per direction (`sheet.per`: standing and the two steps), running from frame 12 on.
  */
 export function dsAvatarFrame(sheet, facing, moving, dist, speed = 1, kind = 'walk') {
   const d = { [DIR.N]: 0, [DIR.S]: 1, [DIR.W]: 2, [DIR.E]: 3 }[facing] ?? 1;
   const n = sheet.frames.length;
   if (n <= 4 || kind === 'surf') return Math.min(n - 1, d);
   const step = moving ? Math.floor(dist / 8) % 4 : 0;
+  if (sheet.per === 3) {
+    const run = moving && kind === 'walk' && speed > 1.5 && n >= 24;
+    return (run ? 12 : 0) + d * 3 + [0, 1, 0, 2][step];
+  }
   const run = moving && kind === 'walk' && speed > 1.5 && n >= 32;
   const i = (run ? 16 : 0) + d * 4 + step;
   return i < n ? i : d * 4;
@@ -417,11 +602,14 @@ export function findFollowerTable(arm9, count = 494) {
 /** The first 30 entries after "none" of the icons' palette table (Bulbasaur … Nidorino): how the table is found. */
 const ICON_PAL_KEY = [1, 1, 1, 0, 0, 0, 0, 2, 2, 1, 1, 0, 1, 2, 2, 0, 0, 0, 2, 1, 0, 0, 2, 2, 2, 0, 2, 2, 2, 2];
 
-/** The icons' palette numbers (u8 per icon) in the game's ARM9, found by their first entries: the offset, or −1. */
-export function findIconPalettes(arm9) {
+/**
+ * The icons' palette numbers (u8 per icon) in the game's ARM9, found by their first entries: the offset, or −1. `both`: Gen 5
+ * keeps the number twice in the byte (0x11, 0x22: the female icon's with it).
+ */
+export function findIconPalettes(arm9, both = false) {
   if (!arm9) return -1;
   outer: for (let o = 1; o + ICON_PAL_KEY.length < arm9.length; o++) {
-    for (let i = 0; i < ICON_PAL_KEY.length; i++) if (arm9[o + i] !== ICON_PAL_KEY[i]) continue outer;
+    for (let i = 0; i < ICON_PAL_KEY.length; i++) if (arm9[o + i] !== ICON_PAL_KEY[i] * (both ? 0x11 : 1)) continue outer;
     return o - 1;
   }
   return -1;
@@ -431,11 +619,12 @@ export function findIconPalettes(arm9) {
  * A Pokémon's party icon from the icon NARC (an NCLR with the palettes first, then cells and animations, then one
  * NCGR per icon from "none" on): { w: 32, h: 32, frames: [rgba, rgba], top, bottom, left, right } – two frames, the
  * box of their opaque pixels – or null. `pals`: the palette numbers (findIconPalettes' table, indexed by species).
+ * Gen 5: the National Dex up to `max` 649 and two files per species (`stride`: the second the female's, often empty).
  */
-export function dsMonIcon(files, pals, species) {
-  if (!files?.length || !pals || !(species > 0 && species <= 493)) return null;
+export function dsMonIcon(files, pals, species, { max = 493, stride = 1 } = {}) {
+  if (!files?.length || !pals || !(species > 0 && species <= max)) return null;
   const first = files.findIndex((f) => f && u32(f, 0) === 0x4e434752); // 'RGCN'
-  const g = first >= 0 ? files[first + species] : null;
+  const g = first >= 0 ? files[first + species * stride] : null;
   const nclr = files[0];
   if (!g || u32(g, 0) !== 0x4e434752 || !nclr || u32(nclr, 0) !== 0x4e434c52) return null;
   const char = u16(g, 0x0c);
@@ -471,6 +660,14 @@ export function dsMonIcon(files, pals, species) {
   return bottom < 0 ? null : { w: 32, h: 32, frames, top, bottom, left, right };
 }
 
+/** Black 2 / White 2's player sheets: their textures have no names of their own, so by their place in the NARC (a/0/4/8). */
+export function ds5AvatarSheets(files, places) {
+  return Object.fromEntries(Object.entries(places || {}).map(([kind, pair]) => [kind, pair.map((i) => {
+    const s = files[i] ? btxSheet(files[i]) : null;
+    return s && Object.assign(s, { name: `${kind}${i}`, per: s.frames.length >= 12 ? 3 : 1 });
+  })]));
+}
+
 /**
  * The overworld graphics a game draws its players with, from this computer's ROM: `files` the mmodel NARC's members,
  * `names` the table's texture names { walk: [male, female], bike: [...], surf: [...] }. Returns { walk: [sheet,
@@ -496,8 +693,10 @@ export function dsAvatarSheets(files, names) {
  * Returns [r, g, b] multipliers (least squares over the sprite's opaque pixels) with the fit's mean error, or null when
  * the sprite isn't there as expected (something covers it, it's another frame: the error is large). `keep(sx, sy)`:
  * only those pixels (where the depth says they are the player's own – not a follower in front of them).
+ * `haze`: the game lays fog over its field too (Black 2 / White 2: winter's white air) – every colour drawn halfway to the
+ * fog's, which no multiplier makes: the fit gives `lift` as well, what is added to [r, g, b] after it (0 without haze).
  */
-export function measureTint(pic, frame, x, y, keep = null) {
+export function measureTint(pic, frame, x, y, keep = null, { haze = false } = {}) {
   if (!pic || !frame) return null;
   const { w: pw, fmt, px } = pic;
   const sum = [[0, 0], [0, 0], [0, 0]];
@@ -532,10 +731,24 @@ export function measureTint(pic, frame, x, y, keep = null) {
   }
   if (pairs.length < 32) return null;
   const tint = sum.map(([a, b]) => (b ? Math.min(1.2, a / b) : 1));
+  const lift = [0, 0, 0];
+  if (haze) {
+    const n = pairs.length;
+    for (let k = 0; k < 3; k++) {
+      const w = pairs.reduce((s, p) => s + p[1][k], 0) / n;
+      const g = pairs.reduce((s, p) => s + p[0][k], 0) / n;
+      const spread = sum[k][1] / n - w * w;
+      if (spread < 1) continue; // (one colour only: nothing tells the two apart)
+      const slope = Math.min(1.2, (sum[k][0] / n - w * g) / spread);
+      if (slope <= 0 || g - slope * w <= 0) continue; // (no haze in this channel)
+      tint[k] = slope;
+      lift[k] = g - slope * w;
+    }
+  }
   let err = 0;
-  for (const [got, want] of pairs) for (let k = 0; k < 3; k++) err += Math.abs(got[k] - tint[k] * want[k]);
+  for (const [got, want] of pairs) for (let k = 0; k < 3; k++) err += Math.abs(got[k] - tint[k] * want[k] - lift[k]);
   err /= pairs.length * 3;
-  return { tint, err };
+  return { tint, err, lift };
 }
 
 // ---- the map in front: the DS's own depth buffer ----------------------------------------------------------------------

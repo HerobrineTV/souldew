@@ -333,7 +333,7 @@ export function worldWhyText(why, names = []) {
   const one = names.length === 1 ? names[0] : '';
   return {
     ctr: t('world.whyCtr', 'Not in the 3DS games yet.'),
-    gen5: t('world.whyGen5', 'Not in the Gen 5 games yet (Black, White, Black 2, White 2).'),
+    gen5: t('world.whyGen5', 'Not in Black and White yet (Black 2 and White 2 have it).'),
     game: t('world.whyGame', 'Not available for this game yet.'),
     language: t('world.whyLanguage', 'Needs the English (US) version of this game – other languages keep their memory elsewhere.'),
     hack: t('world.whyHack', 'Not available for this ROM hack.'),

@@ -20,6 +20,11 @@
   battles and menus, and never your last Pokémon that can fight. A rule of the run for everyone, set by the host
   (Rules › Automatic, on by default). So far in White 2 (US/Europe) with the fast player; for a player whose souldew or
   game can't do it, nothing happens.
+- **See each other in Black 2 and White 2:** "Show partners in my game" now works there too – your partners walk through
+  your game with their name and their Pokémon behind them, outdoors and in houses; walk up and press A for the menu. For
+  the English versions; tried in White 2, not yet in Black 2. Everyone needs this version of souldew.
+- **Partners no longer stay invisible** in the DS games after the picture was away for a moment (only their names came
+  back).
 
 ## 3.3.3
 
