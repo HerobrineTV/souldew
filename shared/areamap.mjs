@@ -11,7 +11,7 @@
 //            +0x18 parent zone, +0x1A place name
 //   a/0/0/9  matrices: u32 zones?, u16 w, u16 h, w×h map numbers, then w×h zones
 //   a/0/0/8  maps of 32×32 tiles: u16 magic, u16 sections, offsets – the model, the tiles (8 bytes each: +4 behaviour,
-//            +6 flags: bit 0 blocked, bit 2 wild Pokémon), the buildings (16 bytes: x, y, z, turn, number big-endian)
+//            +6 flags: bit 0 blocked, bit 2 wild Pokémon), the buildings (16 bytes: x, y, −z, turn, number big-endian)
 //   a/0/1/3  areas, 10 bytes: buildings, textures, …, +6 outdoors
 //   a/0/1/4  the areas' textures; a/2/2/5 + a/1/7/4 buildings and their textures outdoors, a/2/2/6 + a/1/7/5 indoors
 //   a/1/2/6  objects per zone: signs (20 bytes), people and item balls (36), doors (20), story triggers (22)
@@ -506,7 +506,7 @@ function drawCell(t, pic, cell, area) {
       m.meshes = readModel(m.b);
       m.own = textureSet(m.b);
     }
-    if (m.meshes) houses.push([m, { x: x + s32(list, p) / 4096, y: s32(list, p + 4) / 4096, z: z + s32(list, p + 8) / 4096, turn: u16(list, p + 12) / 65536 }]);
+    if (m.meshes) houses.push([m, { x: x + s32(list, p) / 4096, y: s32(list, p + 4) / 4096, z: z - s32(list, p + 8) / 4096, turn: u16(list, p + 12) / 65536 }]);
   }
   for (const clear of [false, true]) {
     drawModel(pic, ground, [kit.ground], { x, z }, clear);

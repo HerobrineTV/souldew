@@ -9,7 +9,7 @@ import { Worker } from 'node:worker_threads';
 import { resolveId } from './library.mjs';
 import { httpError } from './fsutil.mjs';
 
-const VERSION = 1; // bump when a picture would look different (shared/areamap.mjs, shared/nsbmd.mjs)
+const VERSION = 2; // bump when a picture would look different (shared/areamap.mjs, shared/nsbmd.mjs)
 const TIMEOUT_MS = 60000;
 const IDLE_MS = 5 * 60000;
 const KEEP_GAMES = 6; // folders of pictures kept (a few MB each); the least recently made go first

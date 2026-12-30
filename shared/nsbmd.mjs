@@ -235,7 +235,8 @@ function displayList(b, from, size, mtx, stack, scale, out) {
       } else if (c === 0x20) {
         const k = u32(b, p);
         col = [(k & 31) / 31, ((k >> 5) & 31) / 31, ((k >> 10) & 31) / 31];
-      } else if (c === 0x22) uv = [s16(b, p) / 16, s16(b, p + 2) / 16];
+      } else if (c === 0x21) col = [1, 1, 1]; // (a normal: from here on the light makes the colour, not the last one set)
+      else if (c === 0x22) uv = [s16(b, p) / 16, s16(b, p + 2) / 16];
       else if (c === 0x23) {
         [x, y, z] = [fx16(b, p), fx16(b, p + 2), fx16(b, p + 4)];
         vertex();

@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { registerHooks } from 'node:module';
 import { openAreaMap, mapList, mapState, regionMap, speciesCounts, drawMap, entrances, EVENT, HMS, LEVEL, TOP } from '../shared/areamap.mjs';
+import { readModel } from '../shared/nsbmd.mjs';
 import { readMapState, canFollowMap } from '../shared/live/mapstate.mjs';
 import { b2w2Rom, FLAG, STORY_VAR, SECRET_ITEMS, SECRET_SPECIES } from './fixtures/b2w2map.mjs';
 
@@ -124,6 +125,78 @@ test('clouds lie over what is closed, not over the woods around the open part', 
 test('a map’s picture has a pixel per world unit and room above', () => {
   const p = drawMap(T, 1);
   assert.deepEqual([p.w, p.h], [512, 512 + TOP]);
+});
+
+test('a building stands where the game puts it: its list counts north as up', () => {
+  const t = openAreaMap(b2w2Rom());
+  // the map with one building in its list: number 7, 100 units west and 60 north of the middle
+  const old = t.chunks[0];
+  const f = new Uint8Array(old.length + 20);
+  f.set(old);
+  const d = new DataView(f.buffer);
+  d.setUint32(old.length, 1, true);
+  d.setInt32(old.length + 4, -100 * 4096, true);
+  d.setInt32(old.length + 12, 60 * 4096, true);
+  f[old.length + 19] = 7;
+  const n = d.getUint16(2, true);
+  d.setUint32(4 + (n - 1) * 4, old.length, true);
+  d.setUint32(4 + n * 4, f.length, true);
+  t.chunks[0] = f;
+  const corner = (x, z) => [x, 0, z, 0, 0, 1, 1, 1];
+  const roof = { tex: null, pal: null, repeat: [0, 0], flip: [0, 0], alpha: 31, s: [1, 1], t: [0, 0], diffuse: [1, 0, 0], tris: [corner(-8, -8), corner(8, -8), corner(8, 8), corner(-8, -8), corner(8, 8), corner(-8, 8)] };
+  t.kits = new Map([[t.zones[1].area, { ground: null, houses: null, models: new Map([[7, { meshes: [roof] }]]) }]]);
+  const p = drawMap(t, 1);
+  const red = [];
+  for (let i = 0; i < p.w * p.h; i++) if (p.rgba[i * 4 + 3]) red.push([i % p.w, Math.floor(i / p.w)]);
+  assert.equal(red.length, 16 * 16);
+  assert.deepEqual([red[0], red.at(-1)], [[148, TOP + 188], [163, TOP + 203]]);
+});
+
+/** A model file (BMD0) with one shape: the words of its display list, commands packed one a word. */
+function modelFile(commands) {
+  const b = new Uint8Array(0x400);
+  const d = new DataView(b.buffer);
+  const w16 = (o, v) => d.setUint16(o, v, true);
+  const w32 = (o, v) => d.setUint32(o, v, true);
+  const dict = (o, value) => { // (one entry, its value a word)
+    b[o + 1] = 1;
+    w16(o + 6, 8);
+    w16(o + 8, 4);
+    w16(o + 10, 8);
+    w32(o + 12, value);
+    b[o + 16] = 0x61;
+  };
+  w32(0, 0x30444d42);
+  w16(0x0e, 1);
+  w32(0x10, 0x14);
+  const M = 0x14;
+  w32(M, 0x304c444d);
+  dict(M + 8, 0x40);
+  const o = M + 0x40;
+  w32(o + 4, 0x80); // the drawing commands: shape 0, the end
+  b.set([5, 0, 1], o + 0x80);
+  w32(o + 8, 0x90); // no materials
+  w32(o + 12, 0xc0);
+  w32(o + 0x1c, 4096);
+  dict(o + 0xc0, 0x40);
+  w32(o + 0x100 + 8, 0x10);
+  let p = o + 0x110;
+  for (const [c, ...words] of commands) {
+    w32(p, c);
+    words.forEach((v, i) => w32(p + 4 + i * 4, v));
+    p += 4 + words.length * 4;
+  }
+  w32(o + 0x100 + 12, p - (o + 0x110));
+  return b;
+}
+
+test('a corner after a normal takes its colour from the light, not the black set before it', () => {
+  const vertex = [0x24, 0];
+  const black = [0x20, 0];
+  const normal = [0x21, 0];
+  const colours = (cmds) => readModel(modelFile([[0x40, 0], ...cmds]))[0].tris.map((v) => v[5]);
+  assert.deepEqual(colours([black, normal, vertex, vertex, vertex]), [1, 1, 1]);
+  assert.deepEqual(colours([black, vertex, normal, vertex, black, vertex]), [0, 1, 0], 'a colour set after it counts again');
 });
 
 test('the server: worker, pictures kept, no maps for other games, a file that is gone', async () => {
