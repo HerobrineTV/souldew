@@ -22,6 +22,8 @@ import { PartyGrid } from './party.mjs';
 import { PartnerScreens, PartnerTiles, usePartnerLayout, useScreenShare } from './partnerscreen.mjs';
 import { StatePanel, SaveAge, useSaveGuard, describeState, stateInfo, slotName, SHOT, MANUAL_SLOTS, AUTO_SLOT, otherCoreText, BROWSER_GB_CORE } from './savestates.mjs';
 import { RunStrip, LinkedPairs, BattlePanel, RulesDrawer, useBattlePanelPrefs } from './session-info.mjs';
+import { AutoBoxer } from '../lib/autobox.mjs';
+import { feedMap, mapGameClosed } from '../lib/areamap.mjs';
 import { LocationSign, readHere, nextHere, areaOfHere, musicInfo, loadRomLocations, romSpeciesNow, romDataReady, romMaps3Now, romOwnNow, romDataNow, resetRomData } from './location.mjs';
 import { FeatureCheck, romFeatures } from '/shared/live/features.mjs';
 import { gymCapsFamily, hgssCaps, trialsPassed } from '/shared/routes.mjs';
@@ -542,6 +544,9 @@ export function GameSession({ session, mode }) {
   // The long-running loops below must always see the current applySnap (the doc may load later).
   const snapRef = useRef(applySnap);
   snapRef.current = applySnap;
+  // the run as it is now, for the area map and auto-box in the live loop
+  const nowRef = useRef(null);
+  nowRef.current = { doc, manifest, me };
   const resyncRef = useRef(null); // "Re-sync from game" (the live loop sets it while the game runs)
   // Deaths shown when the game shows them (lib/reveal.mjs): the live loop runs every reading through it – the team,
   // the battle helper and the run see a Pokémon go down once the game has shown it; its death is recorded at once
@@ -1317,6 +1322,21 @@ export function GameSession({ session, mode }) {
         diag('selfcheck', { status: r.status, why: r.why });
         setConf(lc.confidence(fc?.status() || null));
       };
+      // a partner's Pokémon died: the linked one goes into the PC (web/lib/autobox.mjs) – at most one at a time, only in
+      // the player's own game, and only once the game stands still on the field
+      const boxer = new AutoBoxer();
+      const autoBox = (ent, e, party) => {
+        boxer.tick({ ...nowRef.current, keys: party.map((m) => m.key), entry: ent, state,
+          io: { read: e.read, write: e.writeChecked, fresh: e.fresh }, linked: !!target.link, paused: !!e.paused?.() }).then((r) => {
+          if (!r || stopped) return;
+          const { due } = r;
+          diag('live', { type: 'autoBox', why: r.why || r.failed || 'ok', ...(r.boxed ? { box: r.box, slot: r.slot } : {}) });
+          const mon = (due || r.boxed).nickname || speciesName((due || r.boxed).species);
+          if (r.boxed) toast({ kind: 'info', title: t('autobox.done', '{name} is in the PC', { name: mon }), text: t('autobox.doneText', 'Its partner died – souldew put it into box {n}.', { n: r.box + 1 }) });
+          else if (r.why === 'last') toast({ kind: 'warn', title: t('autobox.last', '{name} stays in your team for now', { name: mon }), text: t('autobox.lastText', 'It’s your last Pokémon that can fight. As soon as another one is with you, it goes into the PC.') });
+          else if (r.why === 'full') toast({ kind: 'warn', title: t('autobox.full', 'No room in the PC for {name}', { name: mon }), text: t('autobox.fullText', 'All boxes are full.') });
+        }, (err) => diag('live', { type: 'autoBox', why: String(err?.message || err) }));
+      };
       const tick = () => {
         if (stopped) return;
         const e = emu();
@@ -1547,6 +1567,8 @@ export function GameSession({ session, mode }) {
                 setBossOn(!!boss);
               }
               const fightB = boss ? { ...fight, boss: true } : fight;
+              feedMap({ target, me: nowRef.current.me, entry: ent, read: e.read, state, keys: res.party.map((m) => m.key), fight, here: hereNow, doc: ownRun ? nowRef.current.doc : null });
+              if (ownRun && e.writeChecked && e.fresh) autoBox(ent, e, res.party);
               if (isRun) snapRef.current?.({ source: 'live', party, boxes: res.boxes || null, ...(res.box ? { box: res.box } : {}), game: entry.id, here: hereNow, ...(res.badges !== undefined ? { badges: res.badges } : {}), ...(trials !== undefined ? { trials } : {}), ...(romCaps !== undefined ? { romCaps } : {}), ...(linkedGame ? { linkedGame: true } : {}) }, { battle: fightB, held: shown.held });
               const g = pay && gameNow();
               if (g) {
@@ -1582,6 +1604,7 @@ export function GameSession({ session, mode }) {
     return () => {
       stopped = true;
       offLast?.();
+      mapGameClosed();
       if (payRef.current) payRef.current = null;
       if (wagerRef?.current) wagerRef.current.money = null;
       // the game closes: every death held for the game to show is shown now (recorded already)

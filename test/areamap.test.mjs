@@ -1,0 +1,185 @@
+// The area map (shared/areamap.mjs, server/lib/areamap.mjs, web/lib/areamap.mjs, shared/live/mapstate.mjs): how far the
+// player gets, where items lie – never which –, where clouds lie, and which wild Pokémon were met.
+import { test, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync, writeFileSync, readdirSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { registerHooks } from 'node:module';
+import { openAreaMap, mapList, mapState, regionMap, speciesCounts, drawMap, entrances, EVENT, HMS, LEVEL, TOP } from '../shared/areamap.mjs';
+import { readMapState, canFollowMap } from '../shared/live/mapstate.mjs';
+import { b2w2Rom, FLAG, STORY_VAR, SECRET_ITEMS, SECRET_SPECIES } from './fixtures/b2w2map.mjs';
+
+const ROOT = new URL('../', import.meta.url).href;
+registerHooks({
+  resolve(spec, ctx, next) {
+    if (spec.startsWith('/shared/')) return next(ROOT + spec.slice(1), ctx);
+    if (spec === '/vendor/htm-preact.mjs') return next(`${ROOT}node_modules/htm/preact/standalone.module.js`, ctx);
+    return next(spec, ctx);
+  },
+});
+const { areaMapFor, stateInput } = await import('../server/lib/areamap.mjs');
+const { withMet, metAt, encounterAt } = await import('../web/lib/areamap.mjs');
+const { RunDoc } = await import('../web/lib/doc.mjs');
+
+const rom = b2w2Rom();
+const T = openAreaMap(rom);
+const dir = mkdtempSync(join(tmpdir(), 'souldew-map-'));
+after(() => rmSync(dir, { recursive: true, force: true }));
+
+/** Event flags and variables as in the save data. */
+function events({ flags = [], vars = {} } = {}) {
+  const f = new Uint8Array(EVENT.flagBytes);
+  for (const n of flags) f[n >> 3] |= 1 << (n & 7);
+  const w = new Uint8Array(EVENT.vars * 2);
+  for (const [v, x] of Object.entries(vars)) new DataView(w.buffer).setUint16((v - 0x4000) * 2, x, true);
+  return { flags: f, work: w };
+}
+const START = [{ zone: 1, x: 0, z: 1 }];
+const closed = { vars: { [STORY_VAR]: 1 } };
+const item = (r, zone, x, z) => r.maps[zone].items.find((i) => i.x === x && i.z === z);
+
+test('only Black 2 and White 2 have an area map', () => {
+  assert.equal(openAreaMap(b2w2Rom({ code: 'IRBO' })), null);
+  assert.ok(openAreaMap(b2w2Rom({ code: 'IRDO' })));
+  assert.equal(canFollowMap({ id: 'white2_us' }), true);
+  assert.equal(canFollowMap({ id: 'platinum_us' }), false);
+});
+
+test('the maps: places by name, how many items and wild Pokémon – never which', () => {
+  const list = mapList(T);
+  assert.deepEqual(list.map((m) => [m.id, T.names[m.name], m.items, m.region]), [[1, 'Route A', 3, true], [2, 'Route B', 1, true], [3, 'Route A', 1, false]]);
+  assert.deepEqual(list[0].wild, { species: 2, grass: 2, surf: 2, fish: 0 });
+  assert.deepEqual(speciesCounts(T), { 1: 2, 2: 1 });
+  assert.deepEqual(regionMap(T), { w: 2, h: 1, cells: [{ x: 0, z: 0, zone: 1 }, { x: 1, z: 0, zone: 2 }] });
+  const all = JSON.stringify([list, speciesCounts(T), regionMap(T), mapState(T, { seeds: START, ...events(closed) }), T.zones]);
+  for (const n of [...SECRET_ITEMS, ...SECRET_SPECIES]) assert.ok(!new RegExp(`\\b${n}\\b`).test(all), `${n} got out`);
+});
+
+test('a story trigger closes the way until its variable moved on', () => {
+  const shut = mapState(T, { seeds: START, ...events(closed) }).maps;
+  assert.equal(shut[1].level, LEVEL.open);
+  assert.equal(shut[2].level, LEVEL.story);
+  assert.equal(shut[2].items[0].level, LEVEL.story);
+  const open = mapState(T, { seeds: START, ...events({ vars: { [STORY_VAR]: 2 } }) }).maps;
+  assert.equal(open[2].level, LEVEL.open);
+  assert.equal(open[2].items[0].level, LEVEL.open);
+});
+
+test('doors lead into houses, and a zone alone is entered through them', () => {
+  assert.equal(mapState(T, { seeds: START, ...events(closed) }).maps[3].items[0].level, LEVEL.open);
+  assert.ok(entrances(T, 3).length > 0);
+  assert.equal(mapState(T, { seeds: entrances(T, 3), ...events(closed) }).maps[1].level, LEVEL.open);
+});
+
+test('moves: a tree needs Cut, water needs Surf; a ledge is jumped down, not climbed', () => {
+  const at = (hms, seeds = START) => mapState(T, { seeds, hms, ...events(closed) });
+  assert.equal(item(at({}), 1, 4, 10).level, LEVEL.blocked);
+  assert.equal(item(at({ cut: true }), 1, 4, 10).level, LEVEL.open);
+  assert.equal(item(at({}), 1, 8, 14).level, LEVEL.blocked);
+  assert.equal(item(at({ surf: true }), 1, 8, 14).level, LEVEL.open);
+  assert.equal(at({}).maps[1].wild.surf, LEVEL.blocked);
+  assert.equal(at({}).maps[1].wild.grass, LEVEL.open);
+  assert.equal(item(at({}), 1, 6, 5).level, LEVEL.open, 'down the ledge');
+  assert.equal(at({}, [{ zone: 1, x: 6, z: 5 }]).maps[2].level, LEVEL.none, 'not up again');
+});
+
+test('an item picked up is gone from the map, and counts as a place the player has been', () => {
+  const r = mapState(T, { seeds: START, ...events({ ...closed, flags: [FLAG.ball] }) }).maps[1];
+  assert.equal(r.got, 1);
+  assert.equal(r.items.length, 2);
+  assert.ok(!r.items.some((i) => i.x === 4 && i.z === 10));
+  assert.equal(mapState(T, { seeds: [], ...events({ flags: [0x121] }) }).maps[1].level, LEVEL.open, 'known from the house’s item alone');
+});
+
+test('clouds lie over what is closed, not over the woods around the open part', () => {
+  const m = mapState(T, { seeds: START, ...events(closed) }).maps;
+  assert.equal(m[1].fog.length, 64);
+  assert.equal(m[1].fog[0], '0');
+  assert.equal(m[1].fog[7], '1', 'behind the trigger');
+  assert.ok(!m[2].fog.includes('0'), 'nobody has been on Route B');
+  const all = mapState(T, { seeds: START, hms: { cut: true, surf: true }, ...events({ vars: { [STORY_VAR]: 2 } }) }).maps;
+  assert.ok(!all[1].fog.includes('1'), 'everything open: no cloud left');
+});
+
+test('a map’s picture has a pixel per world unit and room above', () => {
+  const p = drawMap(T, 1);
+  assert.deepEqual([p.w, p.h], [512, 512 + TOP]);
+});
+
+test('the server: worker, pictures kept, no maps for other games, a file that is gone', async () => {
+  const file = join(dir, 'b2.nds');
+  writeFileSync(file, rom);
+  const cacheDir = join(dir, 'cache');
+  const index = await areaMapFor({ file }, { what: 'index' }, { cacheDir });
+  assert.equal(index.maps.length, 3);
+  const png = await areaMapFor({ file }, { what: 'picture', zone: 1 }, { cacheDir });
+  assert.equal(png.subarray(1, 4).toString('latin1'), 'PNG');
+  const [folder] = readdirSync(join(cacheDir, 'areamap'));
+  assert.deepEqual(readdirSync(join(cacheDir, 'areamap', folder)), ['1.png']);
+  assert.deepEqual(await areaMapFor({ file }, { what: 'picture', zone: 1 }, { cacheDir }), png);
+  await assert.rejects(areaMapFor({ file }, { what: 'picture', zone: 55 }, { cacheDir }), (e) => e.status === 404);
+  const state = await areaMapFor({ file }, { what: 'state', input: stateInput({ seeds: [{ zone: 3 }] }) }, { cacheDir });
+  assert.equal(state.maps[1].level, LEVEL.open, 'only the zone is known: in through its door');
+  const other = join(dir, 'w1.nds');
+  writeFileSync(other, b2w2Rom({ code: 'IRAO' }));
+  assert.equal(await areaMapFor({ file: other }, { what: 'index' }, { cacheDir }), null);
+  await assert.rejects(areaMapFor({ file: join(dir, 'none.nds') }, { what: 'index' }, { cacheDir }), (e) => e.status === 404);
+});
+
+test('what the page sends is taken only as far as it makes sense', () => {
+  assert.deepEqual(stateInput(null), { seeds: [], hms: { cut: false, surf: false, strength: false, waterfall: false }, flags: null, work: null });
+  const r = stateInput({ seeds: [{ zone: 1, x: 2, z: 3 }, { zone: -1 }, 'x', { zone: 4, x: 1e9, z: 0 }], hms: { surf: true, cut: 'yes' }, flags: 'AQI=', work: 'A'.repeat(99999) });
+  assert.deepEqual(r.seeds, [{ zone: 1, x: 2, z: 3 }, { zone: 4 }]);
+  assert.deepEqual(r.hms, { cut: false, surf: true, strength: false, waterfall: false });
+  assert.deepEqual([...r.flags], [1, 2]);
+  assert.equal(r.work, null);
+});
+
+test('read from the running game: place, flags, HMs – and nothing from a copy of the party', () => {
+  const core = 0x0221e424;
+  const base = core - 0x18e00;
+  const ram = new Uint8Array(0x400000);
+  const dv = new DataView(ram.buffer);
+  const o = (a) => a - 0x02000000;
+  dv.setUint16(o(base) + 0x19414, 1234, true);
+  dv.setUint16(o(base) + 0x19416, 5678, true);
+  dv.setUint16(o(base) + 0x18400 + 0x624, HMS.surf, true);
+  dv.setUint16(o(base) + 0x18400 + 0x626, 1, true);
+  ram[o(base) + EVENT.flags + 3] = 7;
+  dv.setUint32(0x23b484, 445, true);
+  dv.setUint32(0x23b488, 43.5 * 65536, true);
+  dv.setUint32(0x23b48c, 32 * 4096, true);
+  dv.setUint32(0x23b490, 45.5 * 65536, true);
+  const read = (a, n) => ram.slice(o(a), o(a) + n);
+  const state = { partyAddr: core, b2w2Last: [445, 130] };
+  const r = readMapState({ id: 'white2_us' }, read, state, ['abcd-1234-5678']);
+  assert.deepEqual([r.zone, r.x, r.z, r.y, r.hms.surf, r.hms.cut, r.flags[3]], [445, 43, 45, 32, true, false, 7]);
+  assert.equal(readMapState({ id: 'black2_us' }, read, state, ['abcd-1234-5678']).x, null, 'the spot is only known in White 2');
+  assert.equal(readMapState({ id: 'white2_us' }, read, { ...state, b2w2Last: [446, 1] }, ['abcd-1234-5678']).x, null, 'in the middle of a door');
+  assert.equal(readMapState({ id: 'white2_us' }, read, state, ['abcd-1-2']), null, 'somebody else’s save data');
+  assert.equal(readMapState({ id: 'white2_us' }, read, {}, []), null);
+});
+
+test('wild Pokémon met: remembered with their levels, the area’s encounter counts, nothing else shows', () => {
+  let met = withMet({}, 504, 4);
+  assert.deepEqual(met, { 504: [4, 4] });
+  assert.equal(withMet(met, 504, 4), met, 'nothing new: the same object, so nothing is written');
+  met = withMet(withMet(met, 504, 7), 506, null);
+  assert.deepEqual(met, { 504: [4, 7], 506: [0, 0] });
+  assert.deepEqual(withMet(met, 506, 3)[506], [3, 3]);
+
+  const manifest = { id: 'abcd1234', mode: 'soullink', game: { id: 'white2-us', system: 'nds', code: 'IRDO' }, players: { p1: { name: 'A' }, p2: { name: 'B' } } };
+  const doc = new RunDoc('abcd1234');
+  doc._persistSoon = () => {};
+  const at = { doc, manifest, me: 'p1', place: 124, name: 'Route 19' };
+  assert.deepEqual(metAt(at), []);
+  assert.equal(encounterAt(at), null);
+  doc.set('wild:p1:124', met);
+  doc.set('wild:p2:124', { 509: [2, 2] });
+  doc.set('area:m5-124', { name: 'Route 19', met: [124], auto: true, order: 1 });
+  doc.set('enc:m5-124:p1', { outcome: 'caught', species: 531, key: 'k' });
+  assert.deepEqual(metAt(at).map((m) => m.species), [504, 506, 531], 'a partner’s stay theirs');
+  assert.equal(encounterAt(at).species, 531);
+  assert.deepEqual(metAt({ state: { seen: { 7: { 25: [5, 5] } } }, place: 7 }), [{ species: 25, from: 5, to: 5 }]);
+});

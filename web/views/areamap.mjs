@@ -1,0 +1,471 @@
+// The area map (#/map): the maps of the player's own game, drawn from its ROM – what is open, which items still lie there
+// (that one does, never which), where an encounter is still open, clouds over everything the player can't get to yet, and
+// the wild Pokémon they have met in the area. It opens on the map the player stands on and follows them until they look
+// at another one. Data: web/lib/areamap.mjs, the maps themselves: shared/areamap.mjs.
+import { html, useState, useEffect, useLayoutEffect, useRef, useMemo } from '/vendor/htm-preact.mjs';
+import { useApp, Sprite } from '../lib/ui.mjs';
+import { Icon } from '../lib/icons.mjs';
+import { t } from '../lib/i18n.mjs';
+import { speciesName } from '../lib/data.mjs';
+import { isTogether } from '../lib/run.mjs';
+import { mapKeyOf, useMapState, useMapIndex, useReach, pictureUrl, metAt, encounterAt } from '../lib/areamap.mjs';
+import { FOG, CHUNK, TILE, LEVEL, REGION_CELL, areaMapGame } from '/shared/areamap.mjs';
+import { TILT } from '/shared/nsbmd.mjs';
+
+const PREF = 'sl-areamap-view';
+const prefs = () => {
+  try {
+    return { clouds: true, hidden: true, filter: 'all', ...JSON.parse(localStorage.getItem(PREF) || '{}') };
+  } catch {
+    return { clouds: true, hidden: true, filter: 'all' };
+  }
+};
+const REGION = 'region';
+const MIN_ZOOM = 0.08;
+const MAX_ZOOM = 5;
+const wanted = (filter, level) => filter === 'all' || (filter === 'now') === (level === LEVEL.open);
+
+/** What a level means, in words. */
+const levelText = (l) => (l === LEVEL.open ? t('map.now', 'reachable now') : l === LEVEL.blocked ? t('map.needMove', 'needs a move you don’t have yet') : t('map.later', 'not reachable yet'));
+
+// ---- clouds ------------------------------------------------------------------------------------------------------------
+
+let cloudImage = null;
+const clouds = () => (cloudImage ||= new Promise((res) => {
+  const i = new Image();
+  i.onload = () => res(i);
+  i.onerror = () => {
+    cloudImage = null;
+    res(null); // (plain white-blue instead: a missing picture must not uncover the map)
+  };
+  i.src = '/assets/map/clouds.jpg';
+}));
+
+/** The clouds over a map: `fog` a character per cell ('1' = cloud), `cell` its edge and `top` the strip above, in pixels. */
+function Clouds({ fog, cols, cell, top, w, h }) {
+  const ref = useRef(null);
+  useLayoutEffect(() => {
+    const c = ref.current;
+    if (!c) return undefined;
+    let off = false;
+    const k = Math.min(1, 2400 / Math.max(w, h)); // (big maps: half the pixels are plenty for clouds)
+    c.width = Math.ceil(w * k);
+    c.height = Math.ceil(h * k);
+    const paint = (img) => {
+      if (off) return;
+      const g = c.getContext('2d');
+      g.globalCompositeOperation = 'source-over';
+      g.clearRect(0, 0, c.width, c.height);
+      const r = cell * k;
+      // a puff per cell, no two alike; its middle covers the whole cell, its rim fades
+      const puff = (x, y, seed) => {
+        const size = r * (0.95 + ((seed * 7919) % 97) / 97 * 0.35);
+        const grad = g.createRadialGradient(x, y, r * 0.72, x, y, size);
+        grad.addColorStop(0, 'rgba(255,255,255,1)');
+        grad.addColorStop(1, 'rgba(255,255,255,0)');
+        g.fillStyle = grad;
+        g.fillRect(x - size, y - size, size * 2, size * 2);
+      };
+      for (let i = 0; i < fog.length; i++) {
+        if (fog[i] !== '1') continue;
+        const [q, row] = [i % cols, Math.floor(i / cols)];
+        puff((q + 0.5) * r, top * k + (row + 0.5) * r, i + 3);
+        if (!row && top) for (let y = top * k - r / 2; y > -r; y -= r) puff((q + 0.5) * r, y, i + 5);
+      }
+      g.globalCompositeOperation = 'source-in';
+      if (img) {
+        const p = g.createPattern(img, 'repeat');
+        p.setTransform?.(new DOMMatrix().scale(k * (cell / 64) * 0.75));
+        g.fillStyle = p;
+      } else g.fillStyle = '#e8eef8';
+      g.fillRect(0, 0, c.width, c.height);
+    };
+    paint(null);
+    clouds().then((img) => img && paint(img));
+    return () => {
+      off = true;
+    };
+  }, [fog, cols, cell, top, w, h]);
+  return html`<canvas ref=${ref} class="amap-clouds" style=${`width:${w}px;height:${h}px`} aria-hidden="true"></canvas>`;
+}
+
+// ---- the stage: a picture to drag and zoom ---------------------------------------------------------------------------------
+
+/**
+ * w, h: the picture's size; focus: [x, y] to start at (null: the middle); id: another one starts the view over; `at`: the
+ * player's spot, kept in view while `follow`. Pins are children placed in picture pixels; --z undoes the zoom for them.
+ */
+function Stage({ id, w, h, focus, at, follow, onMoved, label, children }) {
+  const box = useRef(null);
+  const inner = useRef(null);
+  const view = useRef({ x: 0, y: 0, k: 1 });
+  const drag = useRef(null);
+  const apply = () => {
+    const b = box.current;
+    const v = view.current;
+    if (!b || !inner.current) return;
+    // the picture never leaves the frame altogether
+    const [bw, bh] = [b.clientWidth, b.clientHeight];
+    const keep = (p, size, room) => (size <= room ? (room - size) / 2 : Math.min(room * 0.4, Math.max(room * 0.6 - size, p)));
+    v.x = keep(v.x, w * v.k, bw);
+    v.y = keep(v.y, h * v.k, bh);
+    inner.current.style.transform = `translate(${v.x}px, ${v.y}px) scale(${v.k})`;
+    inner.current.style.setProperty('--z', String(1 / v.k));
+    inner.current.classList.toggle('near', v.k >= 1);
+  };
+  const fit = () => {
+    const b = box.current;
+    return b ? Math.min(b.clientWidth / w, b.clientHeight / h) : 1;
+  };
+  const centre = (p) => {
+    const b = box.current;
+    if (!b) return;
+    const v = view.current;
+    v.x = b.clientWidth / 2 - p[0] * v.k;
+    v.y = b.clientHeight / 2 - p[1] * v.k;
+    apply();
+  };
+  const zoom = (by, px, py) => {
+    const b = box.current;
+    const v = view.current;
+    if (!b) return;
+    const k = Math.max(Math.min(MIN_ZOOM, fit()), Math.min(MAX_ZOOM, v.k * by));
+    const [cx, cy] = [px ?? b.clientWidth / 2, py ?? b.clientHeight / 2];
+    v.x = cx - ((cx - v.x) * k) / v.k;
+    v.y = cy - ((cy - v.y) * k) / v.k;
+    v.k = k;
+    apply();
+  };
+  useLayoutEffect(() => {
+    const whole = fit();
+    // a small map fills the frame, a big one starts close enough to read it
+    view.current.k = focus ? Math.min(3, Math.max(whole, 1)) : Math.min(3, whole);
+    centre(focus || [w / 2, h / 2]);
+  }, [id, w, h]);
+  useEffect(() => {
+    if (!follow || !at || drag.current) return;
+    const b = box.current;
+    const v = view.current;
+    const [x, y] = [v.x + at[0] * v.k, v.y + at[1] * v.k];
+    if (x < b.clientWidth * 0.2 || y < b.clientHeight * 0.2 || x > b.clientWidth * 0.8 || y > b.clientHeight * 0.8) centre(at);
+  }, [at?.[0], at?.[1], follow]);
+  useEffect(() => {
+    const b = box.current;
+    const wheel = (e) => {
+      e.preventDefault();
+      const r = b.getBoundingClientRect();
+      const ui = r.width / b.offsetWidth || 1; // (the interface scale of the settings)
+      zoom(Math.exp(-e.deltaY * (e.deltaMode ? 0.05 : 0.0015)), (e.clientX - r.left) / ui, (e.clientY - r.top) / ui);
+      onMoved?.();
+    };
+    b.addEventListener('wheel', wheel, { passive: false });
+    const seen = new ResizeObserver(apply);
+    seen.observe(b);
+    return () => {
+      b.removeEventListener('wheel', wheel);
+      seen.disconnect();
+    };
+  }, [w, h]);
+  const down = (e) => {
+    if (e.button || e.target.closest('button')) return;
+    drag.current = { x: e.clientX, y: e.clientY };
+    e.currentTarget.setPointerCapture(e.pointerId);
+  };
+  const move = (e) => {
+    const d = drag.current;
+    if (!d) return;
+    view.current.x += e.clientX - d.x;
+    view.current.y += e.clientY - d.y;
+    drag.current = { x: e.clientX, y: e.clientY };
+    apply();
+    onMoved?.();
+  };
+  const up = () => {
+    drag.current = null;
+  };
+  const key = (e) => {
+    const step = { ArrowLeft: [60, 0], ArrowRight: [-60, 0], ArrowUp: [0, 60], ArrowDown: [0, -60] }[e.key];
+    if (e.target !== e.currentTarget || (!step && !['+', '=', '-', '0'].includes(e.key)) || e.ctrlKey || e.metaKey || e.altKey) return;
+    e.preventDefault();
+    onMoved?.();
+    if (step) {
+      view.current.x += step[0];
+      view.current.y += step[1];
+      apply();
+    } else if (e.key === '0') {
+      view.current.k = Math.min(3, fit());
+      centre([w / 2, h / 2]);
+    } else zoom(e.key === '-' ? 0.8 : 1.25);
+  };
+  const act = (fn) => () => {
+    onMoved?.();
+    fn();
+  };
+  return html`<div class="amap-frame">
+    <div class="amap-stage" ref=${box} tabindex="0" role="group" aria-label=${label} onPointerDown=${down} onPointerMove=${move} onPointerUp=${up} onPointerCancel=${up} onKeyDown=${key}>
+      <div class="amap-inner" ref=${inner} style=${`width:${w}px;height:${h}px`}>${children}</div>
+    </div>
+    <div class="amap-zoom">
+      <button type="button" class="btn icon square" onClick=${act(() => zoom(1.4))} title=${t('map.zoomIn', 'Zoom in')} aria-label=${t('map.zoomIn', 'Zoom in')}>+</button>
+      <button type="button" class="btn icon square" onClick=${act(() => zoom(1 / 1.4))} title=${t('map.zoomOut', 'Zoom out')} aria-label=${t('map.zoomOut', 'Zoom out')}>−</button>
+      <button type="button" class="btn icon square" onClick=${act(() => { view.current.k = Math.min(3, fit()); centre([w / 2, h / 2]); })} title=${t('map.zoomFit', 'Whole map')} aria-label=${t('map.zoomFit', 'Whole map')}><${Icon} name="move" size=${14} /></button>
+    </div>
+  </div>`;
+}
+
+const spot = (x, y) => `left:${x}px;top:${y}px`;
+
+/** The rendered picture; a word while it is drawn. */
+function Picture({ src, w, h }) {
+  const [st, setSt] = useState('');
+  useEffect(() => setSt(''), [src]);
+  return html`<img key=${src} class="amap-pic" src=${src} width=${w} height=${h} alt="" draggable=${false} onLoad=${() => setSt('ok')} onError=${() => setSt('bad')} />
+    ${st !== 'ok' && html`<span class="amap-wait" style=${spot(w / 2, h / 2)} role="status">${st === 'bad' ? t('map.pictureFailed', 'This map couldn’t be drawn') : t('map.drawing', 'Drawing the map …')}</span>`}`;
+}
+
+/** One map with its pins. */
+function MapStage({ m, src, top, state, reach, open, view, follow, onMoved, label }) {
+  const w = m.w * CHUNK * TILE;
+  const h = m.h * CHUNK * TILE + top;
+  const px = (x, z, y = 0) => [(x - m.x) * TILE + TILE / 2, (z - m.z) * TILE + TILE / 2 - y * TILT + top];
+  const here = state?.zone === m.id && state.x !== null && state.x !== undefined ? px(state.x, state.z, state.y) : null;
+  const items = (reach?.items || []).filter((i) => wanted(view.filter, i.level) && (view.hidden || !i.hidden));
+  const spots = open ? (reach?.spots || []).filter((s) => wanted(view.filter, reach.wild[s.kind])) : [];
+  const covered = view.clouds && (reach ? reach.fog.includes('1') : true);
+  const cols = (m.w * CHUNK) / FOG;
+  return html`<${Stage} id=${m.id} w=${w} h=${h} focus=${here} at=${here} follow=${follow} onMoved=${onMoved} label=${label}>
+    <${Picture} src=${pictureUrl(src, m.id)} w=${w} h=${h} />
+    ${covered && html`<${Clouds} fog=${reach?.fog || '1'.repeat((cols * m.h * CHUNK) / FOG)} cols=${cols} cell=${FOG * TILE} top=${top} w=${w} h=${h} />`}
+    ${spots.map((s) => {
+      const l = reach.wild[s.kind];
+      const text = `${s.kind === 'surf' ? t('map.openSurf', 'Encounter still open – on the water') : t('map.openGrass', 'Encounter still open')} · ${levelText(l)}`;
+      return html`<span key=${s.kind} class=${`amap-pin wild ${l === LEVEL.open ? 'now' : ''}`} style=${spot(...px(s.x, s.z))} title=${text} role="img" aria-label=${text}><${Icon} name=${s.kind === 'surf' ? 'waves' : 'grass'} size=${18} /></span>`;
+    })}
+    ${items.map((i) => {
+      const text = `${i.hidden ? t('map.hiddenItem', 'A hidden item') : t('map.item', 'An item')} · ${levelText(i.level)}`;
+      return html`<span key=${`i${i.n}`} class=${`amap-pin item ${i.level === LEVEL.open ? 'now' : ''} ${i.hidden ? 'unseen' : ''}`} style=${spot(...px(i.x, i.z, i.y))} title=${text} role="img" aria-label=${text}><${Icon} name="ball" size=${16} /></span>`;
+    })}
+    ${here && html`<span class="amap-me" style=${spot(...here)} title=${t('map.you', 'You are here')} role="img" aria-label=${t('map.you', 'You are here')}></span>`}
+  <//>`;
+}
+
+/** The whole region: a badge per place, a click opens it. */
+function RegionStage({ region, src, places, state, view, onPick }) {
+  const w = region.w * REGION_CELL;
+  const h = region.h * REGION_CELL;
+  const byZone = new Map(places.flatMap((p) => p.maps.map((m) => [m.id, p])));
+  const cells = region.cells;
+  const fog = useMemo(() => {
+    const f = new Array(region.w * region.h).fill('0');
+    for (const c of cells) if (byZone.has(c.zone) && byZone.get(c.zone).level !== LEVEL.open) f[c.z * region.w + c.x] = '1';
+    // (country without a name of its own – woods, the sea – goes with its neighbours)
+    const named = (x, z) => cells.find((c) => c.x === x && c.z === z && byZone.has(c.zone));
+    for (const c of cells) if (!byZone.has(c.zone)) {
+      const near = [[1, 0], [-1, 0], [0, 1], [0, -1]].map(([a, b]) => named(c.x + a, c.z + b)).filter(Boolean);
+      if (!near.some((n) => byZone.get(n.zone).level === LEVEL.open)) f[c.z * region.w + c.x] = '1';
+    }
+    return f.join('');
+  }, [places]);
+  const mid = (p) => {
+    const own = cells.filter((c) => byZone.get(c.zone) === p);
+    if (!own.length) return null;
+    const x = own.reduce((a, c) => a + c.x, 0) / own.length;
+    const z = own.reduce((a, c) => a + c.z, 0) / own.length;
+    return [(x + 0.5) * REGION_CELL, (z + 0.5) * REGION_CELL];
+  };
+  const mine = places.find((p) => p.maps.some((m) => m.id === state?.zone));
+  const exact = cells.some((c) => c.zone === state?.zone) && state.x !== null ? [(state.x / CHUNK) * REGION_CELL, (state.z / CHUNK) * REGION_CELL] : mine && mid(mine);
+  const click = (e) => {
+    if (e.target.closest('button')) return;
+    const r = e.currentTarget.getBoundingClientRect();
+    const x = Math.floor(((e.clientX - r.left) / r.width) * region.w);
+    const z = Math.floor(((e.clientY - r.top) / r.height) * region.h);
+    const c = cells.find((q) => q.x === x && q.z === z);
+    if (c && byZone.has(c.zone)) onPick(c.zone);
+  };
+  return html`<${Stage} id=${REGION} w=${w} h=${h} focus=${null} at=${null} label=${t('map.region', 'Whole region')}>
+    <div class="amap-ground" style=${`width:${w}px;height:${h}px`} onDblClick=${click}>
+      <${Picture} src=${pictureUrl(src, REGION)} w=${w} h=${h} />
+      ${view.clouds && html`<${Clouds} fog=${fog} cols=${region.w} cell=${REGION_CELL} top=${0} w=${w} h=${h} />`}
+    </div>
+    ${places.map((p) => {
+      const at = p.shown && mid(p);
+      if (!at) return null;
+      const text = [p.label, p.items ? t('map.itemsN', '{n} item|{n} items', { n: p.items, count: p.items }) : '', p.wild ? t('map.openGrass', 'Encounter still open') : '', p.level === LEVEL.open ? '' : levelText(p.level)].filter(Boolean).join(' · ');
+      return html`<button key=${p.name} type="button" class=${`amap-place ${p.level === LEVEL.open ? 'now' : ''}`} style=${spot(...at)} onClick=${() => onPick(p.main.id)} title=${text} aria-label=${text}>
+        ${p.items > 0 && html`<span><${Icon} name="ball" size=${11} />${p.items}</span>`}${p.wild && html`<${Icon} name="grass" size=${12} />`}${!p.items && !p.wild && html`<i></i>`}</button>`;
+    })}
+    ${exact && html`<span class="amap-me" style=${spot(...exact)} title=${t('map.you', 'You are here')} role="img" aria-label=${t('map.you', 'You are here')}></span>`}
+  <//>`;
+}
+
+const UNKNOWN = 8; // "?" tiles at most – a randomized game can have dozens in one place, the last one says how many
+
+/** The wild Pokémon of a place: what the player has met with its name, the rest as "?". */
+function WildList({ place, total, doc, manifest, me, state, isRun }) {
+  const args = { doc, manifest, me, place: place.name, name: place.title, state };
+  const met = metAt(args);
+  const enc = isRun && doc ? encounterAt(args) : null;
+  const left = Math.max(0, (total || 0) - met.length);
+  const levels = (m) => (!m.from ? '' : m.from === m.to ? t('map.level', 'Lv. {n}', { n: m.from }) : t('map.levels', 'Lv. {a}–{b}', { a: m.from, b: m.to }));
+  return html`<section class="panel stack amap-wild">
+    <div class="panel-head"><h2>${t('map.wildTitle', 'Wild Pokémon here')}</h2>
+      ${total > 0 && html`<p>${t('map.wildCount', '{n} of {total} met', { n: Math.min(met.length, total), total })}</p>`}
+      ${isRun && total > 0 && html`<span class=${`chip ${enc?.outcome === 'caught' ? 'ok' : enc ? 'bad' : ''}`}>${!enc ? t('map.encOpen', 'Encounter still open') : enc.outcome === 'caught'
+        ? t('map.encCaught', 'Your encounter: {name}', { name: speciesName(enc.species) || '?' }) : t('map.encMissed', 'Encounter missed')}</span>`}</div>
+    ${!total && !met.length ? html`<p class="small muted">${t('map.wildNone', 'No wild Pokémon live here.')}</p>` : html`<ul class="amap-mons">
+      ${met.map((m) => html`<li key=${m.species}><${Sprite} id=${m.species} gen=${5} size=${56} alt="" /><b>${speciesName(m.species)}</b><span class="tiny muted">${levels(m)}</span></li>`)}
+      ${Array.from({ length: Math.min(left, UNKNOWN) }, (_, i) => html`<li key=${`q${i}`} class="unknown"><span class="amap-q" aria-hidden="true">?</span><b class="faint">${i === UNKNOWN - 1 && left > UNKNOWN ? t('map.wildMore', '+{n} more', { n: left - UNKNOWN + 1 }) : '???'}</b></li>`)}
+    </ul>
+    ${left > 0 && html`<p class="tiny faint">${t('map.wildHint', 'A Pokémon shows up here once you have met it in this area.')}</p>`}`}
+  </section>`;
+}
+
+// ---- the page ------------------------------------------------------------------------------------------------------------
+
+/** What the map shows: the game being played, else the open run – { key, src, title, isRun }. */
+function useMapTarget() {
+  const { session, manifest, me } = useApp();
+  const s = session?.target;
+  if (s && !s.link) return { key: mapKeyOf(s, me), src: s.rom, code: s.code, title: s.label || s.title, runId: s.runId || null };
+  const out = manifest?.outputs?.[me];
+  if (!out) return null;
+  return { key: `run-${manifest.id}-${me}`, src: `/api/runs/${manifest.id}/file?inline=1&name=${encodeURIComponent(out.rom)}`, code: manifest.game?.code, title: manifest.name, runId: manifest.id };
+}
+
+const Page = ({ title, children }) => html`<div class="stack-l"><div class="topbar"><h1>${t('nav.map', 'Map')}${title && html` <span class="muted small">${title}</span>`}</h1></div>${children}</div>`;
+const Empty = ({ title, text }) => html`<div class="empty-state panel"><${Icon} name="map" size=${64} /><h2>${title}</h2><p class="muted">${text}</p></div>`;
+
+export function AreaMapView() {
+  const { doc, manifest, me, route, docVersion } = useApp();
+  const target = useMapTarget();
+  const state = useMapState(target?.key);
+  const known = !!target && (!target.code || areaMapGame(target.code));
+  const src = known ? target.src : null;
+  const index = useMapIndex(src);
+  const reach = useReach(index?.maps ? src : null, state);
+  const [view, setView] = useState(prefs);
+  const [pick, setPick] = useState(() => (/^\d+$/.test(route.params.zone || '') ? Number(route.params.zone) : null)); // null: where the player is
+  const [follow, setFollow] = useState(true);
+  const [find, setFind] = useState('');
+  useEffect(() => {
+    setPick(/^\d+$/.test(route.params.zone || '') ? Number(route.params.zone) : null);
+    setFollow(true);
+  }, [target?.key, route.params.zone]);
+  const set = (patch) => setView((v) => {
+    const next = { ...v, ...patch };
+    try {
+      localStorage.setItem(PREF, JSON.stringify(next));
+    } catch {
+      // storage blocked: for this visit only
+    }
+    return next;
+  });
+  const isRun = !!target?.runId && manifest?.id === target.runId && !!doc;
+  // the places: every map of the same name together, the one outside first
+  const places = useMemo(() => {
+    if (!index?.maps) return [];
+    const by = new Map();
+    for (const m of index.maps) {
+      if (!by.has(m.name)) by.set(m.name, { name: m.name, title: index.names[m.name], maps: [] });
+      by.get(m.name).maps.push(m);
+    }
+    const q = find.trim().toLowerCase();
+    return [...by.values()].map((p) => {
+      const maps = [...p.maps].sort((a, b) => b.region - a.region || b.outside - a.outside || a.id - b.id);
+      const of = (m) => reach?.[m.id];
+      const best = (list) => list.filter(Boolean).reduce((a, b) => (a ? Math.min(a, b) : b), 0);
+      const level = best(maps.map((m) => of(m)?.level));
+      const items = maps.flatMap((m) => of(m)?.items || []).filter((i) => (view.hidden || !i.hidden) && wanted(view.filter, i.level)).length;
+      const open = isRun && maps.some((m) => m.wild) && !encounterAt({ doc, manifest, me, place: p.name, name: p.title });
+      const wildAt = best(maps.flatMap((m) => Object.values(of(m)?.wild || {})));
+      const wild = open && wanted(view.filter, wildAt);
+      const secret = view.clouds && level !== LEVEL.open;
+      const label = secret ? '???' : p.title;
+      const shown = (view.filter === 'all' || items > 0 || wild || wanted(view.filter, level)) && (!q || (!secret && p.title.toLowerCase().includes(q)));
+      return { ...p, maps, main: maps[0], level, items, open, wild, wildNow: wildAt === LEVEL.open, secret, label, shown };
+    });
+  }, [index, reach, view, find, docVersion, isRun, me]);
+
+  if (!target) return html`<${Page}><${Empty} title=${t('map.noGame', 'No game open')} text=${t('map.noGameText', 'Open a run or start a game – its map shows up here.')} /><//>`;
+  if (!known || index === null) return html`<${Page} title=${target.title}><${Empty} title=${t('map.unsupported', 'No map for this game yet')} text=${t('map.unsupportedText', 'The area map works with Black 2 and White 2 so far, randomized ones too.')} /><//>`;
+  if (index?.error) return html`<${Page} title=${target.title}><${Empty} title=${t('map.failed', 'The map couldn’t be loaded')} text=${index.error} /><//>`;
+  if (!index) return html`<${Page} title=${target.title}><p class="muted" role="status">${t('common.loading', 'Loading …')}</p><//>`;
+
+  const placeOf = (id) => places.find((p) => p.maps.some((m) => m.id === id));
+  const hereOk = Number.isInteger(state?.zone) && !!placeOf(state.zone);
+  const zone = pick === REGION ? null : pick !== null && placeOf(pick) ? pick : hereOk ? state.zone : null;
+  const place = zone === null ? null : placeOf(zone);
+  const map = place?.maps.find((m) => m.id === zone);
+  const go = (z) => {
+    setPick(z);
+    setFollow(false);
+  };
+  const back = () => {
+    setPick(null);
+    setFollow(true);
+  };
+  const atMe = pick === null || pick === state?.zone;
+  // a place's other maps: houses, caves, floors – under clouds only those the player can enter
+  const rooms = place ? place.maps.filter((m) => m.id === zone || !view.clouds || reach?.[m.id]?.level === LEVEL.open) : [];
+  const roomName = (m) => {
+    const same = place.maps.filter((x) => x.outside === m.outside);
+    const n = same.indexOf(m) + 1;
+    return m.outside ? (same.length > 1 ? t('map.outsideN', 'Outside {n}', { n }) : t('map.outside', 'Outside')) : t('map.insideN', 'Inside {n}', { n });
+  };
+  const roomItems = (m) => (reach?.[m.id]?.items || []).filter((i) => (view.hidden || !i.hidden) && wanted(view.filter, i.level)).length;
+  const list = places.filter((p) => p.shown && !p.secret);
+  const covered = places.filter((p) => p.shown && p.secret);
+  const sorted = [...list].sort((a, b) => (a.level === LEVEL.open ? 0 : 1) - (b.level === LEVEL.open ? 0 : 1) || a.title.localeCompare(b.title));
+  const name = place ? place.label : t('map.region', 'Whole region');
+
+  return html`<${Page} title=${target.title}>
+    ${!state && html`<p class="warning info" role="note">${t('map.startOnce', 'Start the game once with this version of souldew: then the map knows where you are and what you have picked up already. Until then everything lies under clouds.')}</p>`}
+    <div class="amap-tools">
+      <div class="seg" role="radiogroup" aria-label=${t('map.filter', 'What the map shows')}>
+        ${[['all', t('map.filterAll', 'Everything')], ['now', t('map.filterNow', 'Reachable now')], ['later', t('map.filterLater', 'Not yet')]].map(([v, l]) => html`<button type="button" role="radio" aria-checked=${view.filter === v} class=${view.filter === v ? 'on' : ''} onClick=${() => set({ filter: v })}>${l}</button>`)}
+      </div>
+      <label class="check"><input type="checkbox" checked=${view.clouds} onChange=${(e) => set({ clouds: e.target.checked })} /><span>${t('map.clouds', 'Clouds over what’s still closed')}</span></label>
+      <label class="check"><input type="checkbox" checked=${view.hidden} onChange=${(e) => set({ hidden: e.target.checked })} /><span>${t('map.showHidden', 'Hidden items')}</span></label>
+      <span class="grow"></span>
+      <button type="button" class="btn small" aria-pressed=${zone === null} onClick=${() => go(REGION)}><${Icon} name="map" size=${14} />${t('map.region', 'Whole region')}</button>
+      ${hereOk && html`<button type="button" class="btn small" disabled=${atMe && follow} onClick=${back}>${t('map.toMe', 'My position')}</button>`}
+    </div>
+    <div class="amap">
+      <aside class="panel amap-list">
+        <input type="search" value=${find} placeholder=${t('map.search', 'Find a place …')} aria-label=${t('map.search', 'Find a place …')} onInput=${(e) => setFind(e.target.value)} />
+        <ul>
+          ${sorted.map((p) => html`<li key=${p.name}><button type="button" class=${`${p === place ? 'on' : ''} ${p.level === LEVEL.open ? '' : 'far'}`} aria-current=${p === place ? 'true' : undefined} onClick=${() => go(hereOk && placeOf(state.zone) === p ? state.zone : p.main.id)}>
+            <span class="grow ellipsis">${p.title}</span>
+            ${hereOk && placeOf(state.zone) === p && html`<i class="amap-dot" title=${t('map.you', 'You are here')}></i>`}
+            ${p.wild && html`<span class=${`amap-tag ${p.wildNow ? 'wild' : ''}`} title=${t('map.openGrass', 'Encounter still open')}><${Icon} name="grass" size=${13} /><span class="sr-only">${t('map.openGrass', 'Encounter still open')}</span></span>`}
+            ${p.items > 0 && html`<span class="amap-tag" title=${t('map.itemsN', '{n} item|{n} items', { n: p.items, count: p.items })}><${Icon} name="ball" size=${12} />${p.items}</span>`}
+          </button></li>`)}
+        </ul>
+        ${!sorted.length && html`<p class="small muted">${t('map.noPlace', 'Nothing here with this filter.')}</p>`}
+        ${covered.length > 0 && html`<p class="tiny faint">${t('map.covered', '{n} place still under clouds|{n} places still under clouds', { n: covered.length, count: covered.length })}</p>`}
+      </aside>
+      <div class="stack amap-main">
+        <section class="panel amap-panel">
+          <div class="amap-head"><h2>${name}</h2>
+            ${place && reach && html`<span class=${`chip ${reach[zone]?.level === LEVEL.open ? 'ok' : ''}`}>${reach[zone]?.level === LEVEL.open ? t('map.unlocked', 'Unlocked') : t('map.locked', 'Not unlocked yet')}</span>`}
+            ${place && reach?.[zone] && html`<span class="small muted">${t('map.got', '{n} of {total} items picked up', { n: reach[zone].got, total: reach[zone].got + reach[zone].items.length })}</span>`}
+          </div>
+          ${rooms.length > 1 && html`<div class="amap-rooms" role="group" aria-label=${t('map.rooms', 'Maps of this place')}>
+            ${rooms.map((m) => html`<button type="button" key=${m.id} class=${`btn small ${m.id === zone ? 'primary' : ''}`} aria-pressed=${m.id === zone} onClick=${() => go(m.id)}>${roomName(m)}${state?.zone === m.id && html`<i class="amap-dot"></i>`}${roomItems(m) > 0 && html`<span class="amap-tag"><${Icon} name="ball" size=${11} />${roomItems(m)}</span>`}</button>`)}
+          </div>`}
+          ${map ? html`<${MapStage} m=${map} src=${src} top=${index.top} state=${state} reach=${reach?.[zone] || null} open=${place.open} view=${view} follow=${follow && atMe} onMoved=${() => setFollow(false)} label=${t('map.of', 'Map: {place}', { place: name })} />`
+            : html`<${RegionStage} region=${index.region} src=${src} places=${places} state=${state} view=${view} onPick=${go} />`}
+          <ul class="amap-legend tiny muted">
+            <li><span class="amap-pin item now static"><${Icon} name="ball" size=${12} /></span>${t('map.item', 'An item')}</li>
+            ${view.hidden && html`<li><span class="amap-pin item now unseen static"><${Icon} name="ball" size=${12} /></span>${t('map.hiddenItem', 'A hidden item')}</li>`}
+            ${isRun && html`<li><span class="amap-pin wild now static"><${Icon} name="grass" size=${12} /></span>${t('map.openGrass', 'Encounter still open')}</li>`}
+            <li><span class="amap-pin item static"><${Icon} name="ball" size=${12} /></span>${t('map.greyPin', 'Grey: not reachable yet')}</li>
+          </ul>
+        </section>
+        ${place && !place.secret && html`<${WildList} place=${place} total=${index.species[place.name] || 0} doc=${isRun ? doc : null} manifest=${manifest} me=${me} state=${state} isRun=${isRun} />`}
+        ${isRun && isTogether(manifest) && html`<p class="tiny faint">${t('map.together', 'Playing together: the map follows your own game.')}</p>`}
+      </div>
+    </div>
+  <//>`;
+}

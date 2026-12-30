@@ -6,6 +6,8 @@ import { useApp } from '../lib/ui.mjs';
 import { t, currentLang } from '../lib/i18n.mjs';
 import { speciesName, gen4data, setRomSpecies, setRomTypes } from '../lib/data.mjs';
 import { readLocation, readMusicInfo, locationLabel, sameLocation, canReadLocation, placeName } from '/shared/live/location.mjs';
+import { canFollowMap } from '/shared/live/mapstate.mjs';
+import { Icon } from '../lib/icons.mjs';
 import { watchRomData } from '../lib/romdata.mjs';
 import { diag } from '../lib/diag.mjs';
 import { pairState, encounter, players as getPlayers, slotsOf, isNuzlocke, isTogether, genOfRun, setRomPlaces, areaForPlace } from '../lib/run.mjs';
@@ -181,7 +183,7 @@ const Post = () => html`<svg class="loc-post" viewBox="0 0 16 16" width="18" hei
  * `isRun` = show the area status, `game` = the addresses.json entry of the running game.
  */
 export function LocationSign({ here, live, isRun, game }) {
-  const { doc, manifest, runData, me } = useApp();
+  const { doc, manifest, runData, me, navigate } = useApp();
   const [, force] = useState(0);
   const prev = useRef(null);
   const [flash, setFlash] = useState(0);
@@ -208,5 +210,6 @@ export function LocationSign({ here, live, isRun, game }) {
       <b class="loc-name" title=${here.name}>${here.name}</b>
     </div>
     ${isRun && html`<${Status} area=${area} />`}
+    ${navigate && canFollowMap(game) && html`<button type="button" class="btn ghost small loc-map" onClick=${() => navigate('map')}><${Icon} name="map" size=${14} />${t('map.open', 'Open the map')}</button>`}
   </section>`;
 }

@@ -2,6 +2,22 @@
 
 `npm run release` takes the release notes from the section of the version being released.
 
+## Unreleased
+
+- **A map of the areas (Black 2 and White 2):** "Map" in the sidebar (or the map button on the place sign) shows the
+  maps of your own game, drawn from your ROM – towns, routes, caves and houses, randomized games too. It opens where you
+  stand and follows you; zoom, drag, pick any other place from the list, or look at the whole region. Red pins are items
+  still lying there, green ones areas whose encounter is still open – which item it is stays a secret. The filter shows
+  everything, only what you can reach right now, or only what you can't reach yet: souldew works that out from the maps,
+  the story and your HMs.
+- **Clouds over what's still closed:** places you can't get to yet lie under clouds and have no name in the list. One
+  switch takes the clouds off.
+- **Wild Pokémon of an area:** every Pokémon you meet in an area is remembered with its levels and shown under the map;
+  the others stay "?".
+- **Auto-box:** when a partner's Pokémon dies, your linked one goes into the PC by itself – as soon as you're out of
+  battles and menus, and never your last Pokémon that can fight. Every player switches it on or off for their own game
+  (Rules › Automatic, on by default). So far in White 2 (US/Europe) with the fast player.
+
 ## 3.3.3
 
 - **Snow and a Christmas theme:** until 6 January, snow falls gently over souldew – never while a game is running,

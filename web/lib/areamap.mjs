@@ -1,0 +1,178 @@
+// The area map's data in the page (web/views/areamap.mjs shows it): what the live loop reads from the running game
+// (shared/live/mapstate.mjs) is kept here – and on this computer, so the map also opens while the game is closed –, and
+// the server draws the maps and works out how far the player gets (GET/POST /api/rom/areamap, shared/areamap.mjs).
+import { useState, useEffect } from '/vendor/htm-preact.mjs';
+import { api } from './api.mjs';
+import { readMapState, canFollowMap } from '/shared/live/mapstate.mjs';
+import { areaForPlace, encounter } from './run.mjs';
+
+const STORE = (key) => `sl-areamap-${key}`;
+const SAVE_MS = 4000;
+const listeners = new Set();
+let live = null; // the game followed right now: { key, src, zone, x, z, y, flags, work, hms, seeds: { zone: [x, z] }, seen, on }
+let saveTimer = null;
+let steady = null; // the zone of the last read: a place counts once two reads in a row say so (a door in between has both)
+
+const b64 = (u8) => {
+  let s = '';
+  for (const x of u8) s += String.fromCharCode(x);
+  return btoa(s);
+};
+
+function load(key) {
+  try {
+    const v = JSON.parse(localStorage.getItem(STORE(key)) || 'null');
+    return v && typeof v === 'object' && typeof v.src === 'string' ? { seeds: {}, seen: {}, hms: {}, ...v, key, on: false } : null;
+  } catch {
+    return null;
+  }
+}
+function save() {
+  if (!live) return;
+  const { on: _on, key, ...v } = live; // eslint-disable-line no-unused-vars
+  try {
+    localStorage.setItem(STORE(key), JSON.stringify(v));
+  } catch {
+    // storage full or blocked: the map starts over with the next game session
+  }
+}
+const tell = () => listeners.forEach((f) => f());
+
+/** The key a game's map state is kept under: the run and the player's seat, or the library game. */
+export const mapKeyOf = (target, me) => (target?.runId ? `run-${target.runId}-${me}` : target?.key || null);
+
+/** What was last known of a game's map (live while it runs). */
+export const mapStateOf = (key) => (key && live?.key === key ? live : key ? load(key) : null);
+
+/**
+ * After every live read of the running game. o: { target, me, entry, read, state, keys (the team's), fight (the battle
+ * going on), here, doc (the run's, or null) }
+ */
+export function feedMap({ target, me, entry, read, state, keys, fight, here, doc }) {
+  const key = mapKeyOf(target, me);
+  if (!key || !canFollowMap(entry)) return;
+  if (live?.key !== key) {
+    save();
+    live = { seeds: {}, seen: {}, ...(load(key) || {}), key, src: target.rom, on: true };
+  }
+  live.on = true;
+  live.src = target.rom;
+  noteWild({ fight, here, me, doc });
+  const now = fight ? null : readMapState(entry, read, state, keys);
+  if (!now) return;
+  const flags = b64(now.flags);
+  const work = b64(now.work);
+  const moved = live.zone !== now.zone || live.x !== now.x || live.z !== now.z;
+  const same = !moved && live.flags === flags && live.work === work && JSON.stringify(live.hms) === JSON.stringify(now.hms);
+  if (steady === now.zone) live.seeds[now.zone] = now.x === null ? live.seeds[now.zone] || [] : [now.x, now.z];
+  steady = now.zone;
+  if (same) return;
+  Object.assign(live, { zone: now.zone, x: now.x, z: now.z, y: now.y, flags, work, hms: now.hms });
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(save, SAVE_MS);
+  tell();
+}
+
+/** The game was closed: what is known of it stays. */
+export function mapGameClosed() {
+  if (!live) return;
+  save();
+  live = null;
+  steady = null;
+  tell();
+}
+
+// ---- wild Pokémon met ------------------------------------------------------------------------------------------------
+// Kept in the run (`wild:<seat>:<place>` → { species: [lowest, highest level] }) – with it on every computer the run is
+// opened on –, for a library game with the rest of its map state. Only what the player has met: never the game's list.
+
+function noteWild({ fight, here, me, doc }) {
+  const foe = fight?.kind === 'wild' ? fight.enemy : null;
+  if (!foe?.species || here?.gen !== 5 || !Number.isInteger(here.id) || here.link) return;
+  const at = doc ? doc.get(`wild:${me}:${here.id}`, null) || {} : live.seen[here.id] || {};
+  const next = withMet(at, foe.species, foe.level);
+  if (next === at) return;
+  if (doc) doc.set(`wild:${me}:${here.id}`, next);
+  else {
+    live.seen[here.id] = next;
+    save();
+  }
+  tell();
+}
+
+/** `met` with a Pokémon of `level` added – the same object when nothing is new. */
+export function withMet(met, species, level) {
+  const l = Number.isInteger(level) && level > 0 && level <= 100 ? level : null;
+  const old = met[species];
+  if (old && (l === null || (l >= old[0] && l <= old[1]))) return met;
+  return { ...met, [species]: !old ? (l === null ? [0, 0] : [l, l]) : old[0] ? [Math.min(old[0], l), Math.max(old[1], l)] : [l, l] };
+}
+
+/** The Pokémon met at a place: [{ species, from, to (levels, 0: unknown) }] – the run's encounter there included. */
+export function metAt({ doc, manifest, me, place, name, state }) {
+  let met = (doc ? doc.get(`wild:${me}:${place}`, null) : state?.seen?.[place]) || {};
+  const e = doc ? encounterAt({ doc, manifest, me, place, name }) : null;
+  if (e?.species && (e.outcome === 'missed' || (e.metLocation ?? place) === place) && !met[e.species]) met = { ...met, [e.species]: [0, 0] };
+  return Object.entries(met).map(([species, r]) => ({ species: Number(species), from: r?.[0] || 0, to: r?.[1] || 0 })).filter((m) => m.species > 0).sort((a, b) => a.species - b.species);
+}
+
+/** This player's encounter at a place, or null while it is open. */
+export function encounterAt({ doc, manifest, me, place, name }) {
+  const area = areaForPlace(doc, manifest, 5, { gen: 5, id: place, name });
+  return area ? encounter(doc, area, me) : null;
+}
+
+// ---- hooks -------------------------------------------------------------------------------------------------------------
+
+/** What is known of the game `key`, again after every change. */
+export function useMapState(key) {
+  const [, force] = useState(0);
+  useEffect(() => {
+    const f = () => force((n) => n + 1);
+    listeners.add(f);
+    return () => listeners.delete(f);
+  }, []);
+  const [stored, setStored] = useState(null);
+  useEffect(() => setStored(key ? load(key) : null), [key, live?.key === key]);
+  return live?.key === key ? live : stored;
+}
+
+/** The maps of the game at `src`: undefined while loading, null when there are none, { error }. */
+export function useMapIndex(src) {
+  const [r, setR] = useState({ src: null });
+  useEffect(() => {
+    if (!src) return undefined;
+    let off = false;
+    setR({ src });
+    api.get(`/api/rom/areamap?src=${encodeURIComponent(src)}`).then((j) => !off && setR({ src, data: j?.data || null }), (e) => !off && setR({ src, data: { error: e.message } }));
+    return () => {
+      off = true;
+    };
+  }, [src]);
+  return r.src === src ? r.data : undefined;
+}
+
+/** How far the player gets on every map (shared/areamap.mjs mapState) – asked again when something that counts changed. */
+export function useReach(src, state) {
+  const [maps, setMaps] = useState(null);
+  const seeds = state ? Object.entries(state.seeds || {}).map(([zone, at]) => ({ zone: Number(zone), ...(at?.length ? { x: at[0], z: at[1] } : {}) })) : [];
+  if (state && Number.isInteger(state.zone) && !seeds.some((s) => s.zone === state.zone)) seeds.push({ zone: state.zone, ...(state.x === null ? {} : { x: state.x, z: state.z }) });
+  // (a step inside a map changes nothing: the zones been to, the flags, the variables and the HMs do)
+  const stamp = state?.flags ? JSON.stringify([src, state.flags, state.work, state.hms, seeds.map((s) => s.zone)]) : '';
+  useEffect(() => {
+    if (!stamp || !src) {
+      setMaps(null);
+      return undefined;
+    }
+    let off = false;
+    const timer = setTimeout(() => api.post('/api/rom/areamap', { src, seeds, flags: state.flags, work: state.work, hms: state.hms })
+      .then((j) => !off && setMaps(j?.data?.maps || null), () => {}), 250);
+    return () => {
+      off = true;
+      clearTimeout(timer);
+    };
+  }, [stamp]);
+  return maps;
+}
+
+export const pictureUrl = (src, zone) => `/api/rom/areamap/picture?zone=${zone}&src=${encodeURIComponent(src)}`;

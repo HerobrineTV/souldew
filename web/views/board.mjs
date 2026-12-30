@@ -10,6 +10,7 @@ import {
   players as getPlayers, rules as getRules, levelCap, dupeOf, resumeRun, slotsOf, encounter, openAreas, runStats, isNuzlocke, logRulesChange,
   stampLivesChange, allowedRulesPatch, hostSlotOf, canEditRules, lives as getLives, livesFor, lastWildAt, genOfRun, shinyNote, beforeBalls, linkCandidates, moveEncounter,
   liveFresh, modeStateOf, capEstimateText,
+  isTogether,
 } from '../lib/run.mjs';
 import { writeHostRules } from '../lib/hostrules.mjs';
 import { PartyPanel, PartyGrid, TeamColumns, unhatched } from './party.mjs';
@@ -21,7 +22,7 @@ import { RestartModal } from './restart.mjs';
 import { KeepIntroItem } from './introsave.mjs';
 import { SaveImportDialog } from './saveimport.mjs';
 import { useStreamer } from '../lib/streamer.mjs';
-import { NuzlockeRules, Choice, TypeHelpRule, LivesLeft, SoulLinkRules, SoulLinkAuto, HostRulesNote, BallsRule, LinkRules, GiftRule, RaidRules } from './nuzrules.mjs';
+import { NuzlockeRules, Choice, TypeHelpRule, LivesLeft, SoulLinkRules, SoulLinkAuto, AutoBoxSwitch, HostRulesNote, BallsRule, LinkRules, GiftRule, RaidRules } from './nuzrules.mjs';
 import { ShareButton, HallOfFame } from './liveshare.mjs';
 import { deathEvent } from '../lib/liveshare.mjs';
 import { LinkButtons, LinkGroupButton, HeadToHead, linkUnavailable } from './linkplay.mjs';
@@ -1064,6 +1065,7 @@ export function RulesTab() {
     <section class="panel stack">
       <h2>${t('rules.auto', 'Automatic')}</h2>
       <${SoulLinkAuto} value=${r} onChange=${set} players=${n} solo=${solo} disabled=${locked} />
+      ${!solo && !isTogether(manifest) && html`<${AutoBoxSwitch} runId=${manifest.id} />`}
       <div class="stack-s"><h3>Discord</h3><p class="small muted">${t('rules.discordHint', 'Optional: post catches and deaths to your Discord channel (Channel › Integrations › Webhook).')}</p>
         <div class="row"><input type="url" class="grow sm-secret" value=${hook} placeholder="https://discord.com/api/webhooks/…" onInput=${(e) => setHook(e.target.value)} />
           <button class="btn" onClick=${saveHook}>${t('common.save', 'Save')}</button></div>
