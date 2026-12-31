@@ -13,6 +13,7 @@
 import { summaryPk67 } from '../monstats.mjs';
 import { formSpriteId, formKind } from '../forms.mjs';
 import { foeOut, bytesSig } from './foeout.mjs';
+import { shedinjaPair } from './shedinja.mjs';
 
 const u16 = (b, o) => b[o] | (b[o + 1] << 8);
 const u32 = (b, o) => (b[o] | (b[o + 1] << 8) | (b[o + 2] << 16) | (b[o + 3] << 24)) >>> 0;
@@ -192,8 +193,9 @@ export function partyFromRegion(region, gen, bad = null, rejected = null) {
       break;
     }
     if (bad) delete bad[i]; // a good read: a Bad Egg there has to be seen several times anew
-    // the same Pokémon twice: read while the party menu swaps two slots
-    if (party.some((x) => x.pid === m.pid && x.ec === m.ec)) return null;
+    // the same Pokémon twice: read while the party menu swaps two slots (not a Ninjask and the Shedinja copied from it
+    // when it evolved – they share the PID and the encryption constant: shedinja.mjs)
+    if (party.some((x) => x.pid === m.pid && x.ec === m.ec && !shedinjaPair(x, m))) return null;
     party.push(m);
   }
   // (only Bad Eggs – another update's address reads as garbage that never changes: no party)

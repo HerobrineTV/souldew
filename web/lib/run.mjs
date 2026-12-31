@@ -16,6 +16,7 @@ import { hostSlotOf, canEditRules, SOULLINK_RULE_KEYS } from '/shared/hostrules.
 import { cleanSummary } from '/shared/monstats.mjs';
 import { clockMinutes, clockParts } from '/shared/clock.mjs';
 import { systemGeneration } from '/shared/romid.mjs';
+import { SHEDINJA, NINCADA_LINE, SHEDINJA_TAG, isShedinjaCopyKey } from '/shared/live/shedinja.mjs';
 import { modeState, deathMarks, deathStamp, modeVerdict, withBombCosts, tightCap, unlinkWrites, relinkPending, offTypeTeam, lotteryType, boxedPick, modeOn, bombBlastOf, NEW_MODES, MODE_REASONS, clampBombLives } from '/shared/modes.mjs';
 
 export { ALL_SLOTS, slotsOf, runMode, isNuzlocke, isTogether, othersOf, runSection, DEFAULT_RULES, RULE_PRESETS, NUZLOCKE_RULES, hostSlotOf, canEditRules };
@@ -1471,7 +1472,9 @@ function nuzlockeChecks(doc, manifest, r, capLevel) {
       && !hatchedMon(gen, m) && !(gen >= 4 && m.met >= 2000)) {
       const area = areaForCatch(doc, manifest, gen, m.met, { create: false });
       const e = area && encounter(doc, area, slot);
-      if (e && e.key !== m.key) out.push({ level: 'warn', area, text: t('check.spentArea', '{area}: {name} is a second catch there – the area was already used.', { area: an(area), name }) });
+      // (a Shedinja copied from the area's Nincada keeps its place and level: no second catch – shared/live/shedinja.mjs)
+      const shed = m.species === SHEDINJA && (isShedinjaCopyKey(m.key) || NINCADA_LINE.includes(e?.species));
+      if (e && e.key !== m.key && !shed) out.push({ level: 'warn', area, text: t('check.spentArea', '{area}: {name} is a second catch there – the area was already used.', { area: an(area), name }) });
     }
     if (r.nicknames && m.area && isDefaultName(m.species, m.nick)) {
       out.push({ level: 'info', area: m.area, text: t('check.nickname', '{name} has no nickname yet.', { name }) });
@@ -1618,6 +1621,24 @@ function trustLevels(doc, slot, party, known, source) {
     jumps.set(id, lv);
     return { ...m, level: before };
   });
+}
+
+/**
+ * A snapshot with every Shedinja copy keyed apart (shared/live/shedinja.mjs) – the live readers do it for the team, this
+ * covers what they can't: the 3DS games' PC, a HeartGold/SoulSilver save file, a Shedinja whose Ninjask isn't in what was
+ * read (in the PC, released) while its key is a Nincada's or a Ninjask's encounter (`known`: key → { area, enc }).
+ */
+function shedinjaApart(snap, known) {
+  const lists = ['party', 'boxes', 'box'].filter((k) => Array.isArray(snap?.[k]));
+  const all = lists.flatMap((k) => snap[k]);
+  const plain = (m) => m?.species === SHEDINJA && !m.isEgg && typeof m.key === 'string' && !isShedinjaCopyKey(m.key);
+  if (!all.some(plain)) return snap;
+  const others = new Set(all.filter((m) => m?.key && m.species !== SHEDINJA).map((m) => m.key));
+  const copy = (m) => plain(m) && (others.has(m.key) || NINCADA_LINE.includes(known.get(m.key)?.enc?.species));
+  if (!all.some(copy)) return snap;
+  const out = { ...snap };
+  for (const k of lists) out[k] = snap[k].map((m) => (copy(m) ? { ...m, key: `${m.key}${SHEDINJA_TAG}` } : m));
+  return out;
 }
 
 /** What `id` evolves from, all the way back, by the official data (RunData.preEvolutions without a run's data). */
@@ -1822,7 +1843,8 @@ function looseLinker(doc, manifest, gen, slot, prog, all, known, { rd, ignored, 
   const sameLine = (a, b) => a === b || family(a) === family(b);
   // (a Pokémon taken off its encounter by hand – UNLINKED – may be the one entered by hand for it elsewhere)
   const setAside = (k) => !!ignored[k] && ignored[k].reason !== UNLINKED;
-  const untracked = all.filter((m) => m?.key && m.species && !m.isEgg && !known.has(m.key) && !setAside(m.key) && !extras[m.key] && !fromIntro.has(m.key));
+  // (a Shedinja copy is never a hand entry's Pokémon: Nincada's entry is the Ninjask's – shared/live/shedinja.mjs)
+  const untracked = all.filter((m) => m?.key && m.species && !m.isEgg && !known.has(m.key) && !setAside(m.key) && !extras[m.key] && !fromIntro.has(m.key) && !isShedinjaCopyKey(m.key));
   const norm = (x) => String(x || '').normalize('NFC').trim().toUpperCase();
   // the nickname entered, when it is one (not empty, not the species' own name in any language)
   const nickOf = (l) => (norm(l.enc.nickname) && !isDefaultName(l.enc.species, l.enc.nickname) ? norm(l.enc.nickname) : '');
@@ -1917,6 +1939,8 @@ export function applySnapshot(doc, manifest, gen, slot, snap, { auto = true, rd 
     const e = encounter(doc, a.key, slot);
     if (e?.key) known.set(e.key, { area: a.key, enc: e });
   }
+  // a Shedinja copied from a Ninjask is a Pokémon of its own – keyed apart also where the reader couldn't
+  snap = shedinjaApart(snap, known);
   const ignored = doc.scan(`ign:${slot}:`);
   const extras = doc.scan(`extra:${slot}:`);
   // the Pokémon of the intro save this player's game started from (server/lib/introsave.mjs – normally none, it's a
@@ -2030,7 +2054,8 @@ export function applySnapshot(doc, manifest, gen, slot, snap, { auto = true, rd 
       // taking it made the evolution come again with the next read: #126, "Porygon evolved into Porygon2" over and over)
       if (k.enc.species !== m.species && !preEvos(k.enc.species).includes(m.species)) {
         patch.species = m.species;
-        feedMsg(doc, manifest, { type: 'evolve', slot, area: k.area, msg: msg('feed.evolved', '{from} evolved into {to}', { from: { species: k.enc.species }, to: { species: m.species } }) });
+        // (an encounter a Shedinja copy had taken over before it was keyed apart goes back to its Ninjask quietly)
+        if (!(k.enc.species === SHEDINJA && NINCADA_LINE.includes(m.species))) feedMsg(doc, manifest, { type: 'evolve', slot, area: k.area, msg: msg('feed.evolved', '{from} evolved into {to}', { from: { species: k.enc.species }, to: { species: m.species } }) });
       }
       if (m.level && m.level !== k.enc.level) patch.level = m.level;
       if (m.nickname && m.nickname !== k.enc.nickname) patch.nickname = m.nickname;
@@ -2061,6 +2086,12 @@ export function applySnapshot(doc, manifest, gen, slot, snap, { auto = true, rd 
     if (extras[m.key] || (ignored[m.key] && ignored[m.key].reason !== UNLINKED)) continue;
     if (fromIntro.has(m.key) || imp) {
       writes[`ign:${slot}:${m.key}`] = { species: m.species, nickname: m.nickname || null, level: m.level || null, shiny: !!m.shiny, reason: imp ? 'imported' : 'intro', at: Date.now() };
+      continue;
+    }
+    // A Shedinja copied from a Ninjask (shared/live/shedinja.mjs) carries Nincada's place and level: no catch there, no
+    // encounter of its own by itself – it waits in "From your game" like a gift (the player files it, or ignores it)
+    if (isShedinjaCopyKey(m.key)) {
+      inbox.push({ mon: m, guess: null, occupied: false, reason: 'special', where: m.metLocation != null ? locationName(gen, m.metLocation) : '' });
       continue;
     }
     // Gen 4 writes a caught Pokémon into the party first and its met data (place, level) a moment later –

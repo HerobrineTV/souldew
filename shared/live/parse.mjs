@@ -13,6 +13,7 @@ import { hackProfile } from '../hackprofiles.mjs';
 import { BATTLE_CODE5, gen5CodeFamily, validBattleCode5 } from './battle5.mjs';
 import { foeOut } from './foeout.mjs';
 import { gbPartyCheck, gbBaseFromRom, noteCheck, ownerOk } from './selfcheck.mjs';
+import { shedinjaPair, keyShedinjaCopies } from './shedinja.mjs';
 
 const hex = (v) => (typeof v === 'string' ? parseInt(v, 16) : Number(v));
 const u16le = (b, o) => b[o] | (b[o + 1] << 8);
@@ -596,8 +597,9 @@ function pk3Run(ram, o, T, state = null) {
     if (!pid && !u32le(d, 4)) break;
     const m = parsePk3(d, T);
     // (a struct the game is writing right now, or a slot shown twice while the menu swaps two: torn, read again – a
-    // clone, the same Pokémon twice for good, is no misread: keyClones)
-    if (!validPk3(m, d) || (pids.includes(pid) && !mons.some((x) => sameClone(x, m)))) {
+    // clone, the same Pokémon twice for good, is no misread: keyClones; nor is a Shedinja next to the Ninjask it was
+    // copied from: shedinja.mjs)
+    if (!validPk3(m, d) || (pids.includes(pid) && !mons.some((x) => sameClone(x, m) || shedinjaPair(x, m)))) {
       if (state && !pids.includes(pid) && m?.bad) {
         const sig = Array.prototype.join.call(d.subarray(0, 32), ',');
         const seen = state.runBad || (state.runBad = {});
@@ -768,8 +770,9 @@ function readGen3(entry, read, T, state = {}) {
     if (m.level < 1 || m.level > 100 || m.hp > m.maxHp) return { invalid: true };
     // Level, HP and stats (80-99) are neither encrypted nor checksummed: a slot the party menu is swapping reads as
     // one mon with the other's numbers – or the same mon twice. Stats over 999 or a duplicate: try again next poll.
-    // (a clone – the same Pokémon twice for good, its data alike – is two Pokémon: keyClones waits one poll for it)
-    if (party.some((x) => x.pid === m.pid && !sameClone(x, m)) || !gen3StatsOk(slot, m.isEgg)) return { torn: true };
+    // (a clone – the same Pokémon twice for good, its data alike – is two Pokémon: keyClones waits one poll for it; so
+    // are a Ninjask and the Shedinja copied from it when it evolved: shedinja.mjs)
+    if (party.some((x) => x.pid === m.pid && !sameClone(x, m) && !shedinjaPair(x, m)) || !gen3StatsOk(slot, m.isEgg)) return { torn: true };
     if (state.bad3) delete state.bad3[i]; // a good read: a Bad Egg there has to be seen three times anew
     party.push(m);
   }
@@ -1078,8 +1081,9 @@ function readPartyCore(read, addr, size, gen, T) {
     const m = pkMon(raw.subarray(i * size, (i + 1) * size), gen, T);
     // the same PID twice with other data: a misread. The same mon twice is a read halfway through a swap in the party
     // menu (the copy is done, the old slot not yet) – or a clone (a cloning glitch): keyClones tells them apart (a clone
-    // stays, a swap is gone a poll later)
-    if (!m || party.some((x) => x.pid === m.pid && !sameClone(x, m))) return null;
+    // stays, a swap is gone a poll later). A Ninjask and the Shedinja copied from it share their PID too (shedinja.mjs):
+    // with both in the team no team was read at all.
+    if (!m || party.some((x) => x.pid === m.pid && !sameClone(x, m) && !shedinjaPair(x, m))) return null;
     party.push(m);
   }
   return party;
@@ -1551,7 +1555,8 @@ export function readSaveFile(entry, file, T) {
   const size = entry.gen === 5 ? 220 : 236;
   const party = readPartyCore(read, state.partyAddr, size, entry.gen, T);
   if (!party) throw saveFileError('saveNotFound', 'No team in the save');
-  const res = dsResult(entry, read, T, state, party);
+  // (a Shedinja copied from a Ninjask has its key: keyed apart like the live readers do – shedinja.mjs)
+  const res = keyShedinjaCopies(dsResult(entry, read, T, state, party));
   // the trainer: Gen 4 PKHeX Trainer1 (name 8 chars, TID/SID +0x10/+0x12, play time +0x22), Gen 5 the trainer block
   // (name UTF-16 at +0x4, TID/SID +0x14/+0x16)
   let trainer = { name: '', tid: null, sid: null };
@@ -1591,7 +1596,8 @@ export function readSaveFile(entry, file, T) {
 export function readLiveParty(entry, read, T, state = {}) {
   if (!entry) return null;
   if (entry.gen <= 2) return withClones(readGB(entry, read, T, state), state);
-  const res = entry.gen >= 6 ? readGen67(entry, read, state) : entry.gen === 3 ? readGen3(entry, read, T, state) : readDS(entry, read, T, state);
+  // (a Shedinja copied from a Ninjask has its key: keyed apart – shedinja.mjs)
+  const res = keyShedinjaCopies(entry.gen >= 6 ? readGen67(entry, read, state) : entry.gen === 3 ? readGen3(entry, read, T, state) : readDS(entry, read, T, state), state);
   const out = entry.gen >= 6 ? res : withClones(res, state);
   return out?.party && !settled(out.party, state) ? { torn: true } : out;
 }
