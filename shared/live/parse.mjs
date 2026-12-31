@@ -822,7 +822,7 @@ function lentParty3(entry, read, T, party) {
   const saved = [];
   for (let i = 0; raw && i < n; i++) {
     const m = parsePk3(raw.subarray(i * 100, i * 100 + 100), T);
-    if (!m || m.bad || m.level < 1 || m.level > 100 || m.hp > m.maxHp || saved.some((x) => x.pid === m.pid)) return { torn: true };
+    if (!m || m.bad || m.level < 1 || m.level > 100 || m.hp > m.maxHp || saved.some((x) => x.pid === m.pid && !shedinjaPair(x, m))) return { torn: true };
     saved.push(m);
   }
   if (!raw) return { torn: true };

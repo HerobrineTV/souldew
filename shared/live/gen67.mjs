@@ -601,8 +601,9 @@ export function pcFromBytes(b, gen) {
     }
     good++;
     if (m === 'empty') continue;
-    // (the same Pokémon twice: read while the game moves it – the second one is no Pokémon of its own)
-    if (mons.some((x) => x.key === m.key && x.ec === m.ec)) continue;
+    // (the same Pokémon twice: read while the game moves it – the second one is no Pokémon of its own; a Ninjask and the
+    // Shedinja copied from it are two – the run keys the copy apart: shedinja.mjs)
+    if (mons.some((x) => x.key === m.key && x.ec === m.ec && !shedinjaPair(x, m))) continue;
     mons.push({ ...m, box: Math.floor(i / PC_SLOTS_PER_BOX), slot: i % PC_SLOTS_PER_BOX, status: 0, level: null, hp: null, maxHp: null });
   }
   return good ? { mons, bad } : null;

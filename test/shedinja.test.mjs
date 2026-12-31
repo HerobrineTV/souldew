@@ -15,7 +15,7 @@ registerHooks({
 });
 const { findEntry, readLiveParty, LiveTables } = await import('../shared/live/parse.mjs');
 const { encryptPK4 } = await import('../shared/gen4save.mjs');
-const { encryptPK6, partyFromRegion, BOX_SIZE, SLOT_STRIDE, STATS_OFFSET, PARTY_BYTES } = await import('../shared/live/gen67.mjs');
+const { encryptPK6, partyFromRegion, pcFromBytes, pcBytes, BOX_SIZE, SLOT_STRIDE, STATS_OFFSET, PARTY_BYTES } = await import('../shared/live/gen67.mjs');
 const { keyShedinjaCopies, shedinjaPair, SHEDINJA } = await import('../shared/live/shedinja.mjs');
 const { RunDoc } = await import('../web/lib/doc.mjs');
 const R = await import('../web/lib/run.mjs');
@@ -172,6 +172,27 @@ test('3DS (Ultra Sun): a Ninjask and its Shedinja (one PID, one encryption const
   assert.deepEqual(keyed.map((m) => m.key), ['aaaa0001-12345-54321', 'bbbb0002-12345-54321', 'bbbb0002-12345-54321~shedinja']);
   // the same Pokémon twice (a swap in the party menu) is still turned down
   assert.equal(partyFromRegion(region([pk7({ ec: 7, pid: 0xbbbb0002, species: 291 }), pk7({ ec: 7, pid: 0xbbbb0002, species: 291 })]), 7), null);
+});
+
+test('3DS PC: a Ninjask and its Shedinja put in the PC are both read; the run keys the copy apart', () => {
+  const pc = new Uint8Array(pcBytes(7));
+  const blank = encryptPK6(new Uint8Array(BOX_SIZE)).subarray(0, BOX_SIZE);
+  for (let i = 0; i < pc.length / BOX_SIZE; i++) pc.set(blank, i * BOX_SIZE);
+  pc.set(encryptPK6(pk7({ ec: 7, pid: 0xbbbb0002, species: 292 }).subarray(0, BOX_SIZE)).subarray(0, BOX_SIZE), 3 * BOX_SIZE);
+  pc.set(encryptPK6(pk7({ ec: 7, pid: 0xbbbb0002, species: 291 }).subarray(0, BOX_SIZE)).subarray(0, BOX_SIZE), 4 * BOX_SIZE);
+  const mons = pcFromBytes(pc, 7).mons;
+  assert.deepEqual(mons.map((m) => m.species), [292, 291], 'the Shedinja first in the PC – the Ninjask isn’t dropped');
+  // the run: the PC (as read last) with both under one key – the Ninjask's is Nincada's encounter
+  const d = mkDoc();
+  const RUN7 = { id: 'us', game: { code: 'USUM', system: '3ds' }, players: { p1: { name: 'Ana' } }, mode: 'nuzlocke' };
+  const lead = { key: 'aaaa0001-12345-54321', species: 722, nickname: 'Rowlet', level: 20, hp: 50, maxHp: 50, metLocation: 8, metLevel: 5 };
+  R.applySnapshot(d, RUN7, 7, 'p1', { source: 'live', party: [lead] });
+  R.applySnapshot(d, RUN7, 7, 'p1', { source: 'live', party: [lead, { ...mons[1], species: 290, level: 19, hp: 40, maxHp: 40 }] });
+  const area = Object.entries(d.scan('enc:')).find(([, e]) => e?.key === 'bbbb0002-12345-54321')?.[0];
+  assert.ok(area, 'Nincada filed');
+  const res = R.applySnapshot(d, RUN7, 7, 'p1', { source: 'live', party: [lead], box: mons });
+  assert.equal(d.get(`enc:${area}`).species, 291, 'Ninjask, not Shedinja');
+  assert.deepEqual(res.newCatches, []);
 });
 
 test('shedinjaPair: only a Shedinja next to the Pokémon it was copied from', () => {
