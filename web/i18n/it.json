@@ -5961,5 +5961,7 @@
   "set.snow": "Neve di Natale",
   "set.snowHint": "La neve cade piano su souldew fino al 6 gennaio – mai mentre un gioco è in corso. Il tema Natale è nell’elenco qui sopra.",
   "skin.christmas": "Natale",
-  "plus.hint.christmas": "Abete, mirtillo rosso e luce di candela"
+  "plus.hint.christmas": "Abete, mirtillo rosso e luce di candela",
+  "err.patchNoFitCrc": "La patch del ROM hack non corrisponde a questo file del gioco: è fatta per {game} con CRC32 {expected}, questo file ha {found}. Scegli quella copia del gioco come ROM di base.",
+  "err.patchNoFitAnyGame": "la copia"
 }

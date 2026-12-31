@@ -5961,5 +5961,7 @@
   "set.snow": "Neige de Noël",
   "set.snowHint": "La neige tombe doucement sur souldew jusqu’au 6 janvier – jamais pendant une partie. Le thème Noël est dans la liste ci-dessus.",
   "skin.christmas": "Noël",
-  "plus.hint.christmas": "Sapin, canneberge et lueur de bougie"
+  "plus.hint.christmas": "Sapin, canneberge et lueur de bougie",
+  "err.patchNoFitCrc": "Le patch du ROM hack ne correspond pas à ce fichier de jeu : il a été fait pour {game} avec le CRC32 {expected}, ce fichier a {found}. Choisis cette copie du jeu comme ROM de base.",
+  "err.patchNoFitAnyGame": "la copie"
 }

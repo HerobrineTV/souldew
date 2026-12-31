@@ -5961,5 +5961,7 @@
   "set.snow": "Weihnachtsschnee",
   "set.snowHint": "Bis zum 6. Januar rieselt leise Schnee über souldew – nie, während ein Spiel läuft. Das Weihnachts-Theme findest du oben in der Liste.",
   "skin.christmas": "Weihnachten",
-  "plus.hint.christmas": "Tanne, Cranberry und Kerzenschein"
+  "plus.hint.christmas": "Tanne, Cranberry und Kerzenschein",
+  "err.patchNoFitCrc": "Der Patch des ROM-Hacks passt nicht zu dieser Spieldatei: Er ist für {game} mit CRC32 {expected} gemacht, diese Datei hat {found}. Wähle diese Kopie des Spiels als Basis-ROM.",
+  "err.patchNoFitAnyGame": "die Kopie"
 }

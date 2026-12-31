@@ -174,5 +174,5 @@ test('a patch that doesn\'t fit the ROM: 422 patchNoFit with what the patcher sa
   writeFileSync(bps, withCrc);
   assert.throws(() => preparePatchedRom(rom, bps), (e) => e.status === 422 && e.code === 'patchNoFit' && /BPS/.test(e.vars?.detail || ''));
   const errors = readFileSync(join(ROOT, 'web/lib/errors.mjs'), 'utf8');
-  assert.match(errors, /patchNoFit: \(v\) => t\('err\.patchNoFit',/);
+  assert.match(errors, /patchNoFit: \(v\) => \(v\?\.expected[^\n]*\n[\s\S]{0,400}: t\('err\.patchNoFit',/);
 });

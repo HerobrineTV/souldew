@@ -359,7 +359,9 @@
       const startGameError = cls.prototype.startGameError;
       cls.prototype.startGameError = function (message) {
         window.parent?.postMessage({ type: 'emu-failed', message: String(message || ''), rom: romFailure }, location.origin);
-        return startGameError.call(this, message);
+        // the server said why the game file didn't come (a patch that doesn't fit this copy of the game …): the play view
+        // says that – EmulatorJS' "Network Error" under it would contradict it, so its text stays empty
+        return startGameError.call(this, romFailure ? '' : message);
       };
     },
   });

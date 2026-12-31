@@ -1157,6 +1157,8 @@
   "err.packNewer": "This run needs souldew {version} or newer – update souldew to join it",
   "err.packNewerAny": "This run needs a newer souldew – update souldew to join it",
   "err.patchNoFit": "The ROM hack’s patch doesn’t fit this game file ({detail}) – it was made for another copy of the game, or the file is damaged.",
+  "err.patchNoFitAnyGame": "the copy",
+  "err.patchNoFitCrc": "The ROM hack’s patch doesn’t fit this game file: it was made for {game} with CRC32 {expected}, this file has {found}. Pick that copy of the game as the base ROM.",
   "err.patchResult": "Patching gave another game than {name} should (CRC32 {found} instead of {expected}) – is it the right base ROM?",
   "err.pathNotApproved": "{name} isn’t in a folder souldew may read – add it with “Add files” instead",
   "err.playersGap": "Players must be p1 to p4 without gaps",

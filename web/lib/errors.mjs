@@ -219,7 +219,11 @@ const TEXTS = {
   badThumb: () => t('err.badThumb', 'The screenshot isn’t a JPEG picture'),
   badRequest: () => t('err.badRequest', 'The request isn’t valid'),
   badSeed: (v) => t('err.badSeed', 'Invalid seed for {name}', v),
-  patchNoFit: (v) => t('err.patchNoFit', 'The ROM hack’s patch doesn’t fit this game file ({detail}) – it was made for another copy of the game, or the file is damaged.', v),
+  // (a server that knows which copy the patch was made for names its CRC32 – and the game, when the catalog has it)
+  patchNoFit: (v) => (v?.expected && v?.found
+    ? t('err.patchNoFitCrc', 'The ROM hack’s patch doesn’t fit this game file: it was made for {game} with CRC32 {expected}, this file has {found}. Pick that copy of the game as the base ROM.',
+      { ...v, game: v.game || t('err.patchNoFitAnyGame', 'the copy') })
+    : t('err.patchNoFit', 'The ROM hack’s patch doesn’t fit this game file ({detail}) – it was made for another copy of the game, or the file is damaged.', v)),
   wrongBaseRom: (v) => t('err.wrongBaseRom', 'Wrong base ROM: {name} needs the game with CRC32 {expected}, this one has {found}.', v),
   patchResult: (v) => t('err.patchResult', 'Patching gave another game than {name} should (CRC32 {found} instead of {expected}) – is it the right base ROM?', v),
   // Java starts and crashes (#40: macOS 27 on Apple Silicon with System Integrity Protection off – every HotSpot JVM)
