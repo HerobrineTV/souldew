@@ -101,6 +101,7 @@ export function LoadTemplateModal({ mode, gameId, onPick, onClose }) {
               : html`<div class="stack" style="gap:8px">${sorted.map((tpl) => html`<${TemplateRow} tpl=${tpl} mode=${mode} onUse=${pick} busy=${busy}
                   extra=${tab === 'popular' && !tpl.saved_by_me && html`<button class="btn small ghost" disabled=${busy} onClick=${() => keep(tpl)}>${t('tpl.saveCopy', 'Save a copy')}</button>`} />`)}</div>`}
       ${tab === 'mine' && mine.data?.offline && html`<p class="small faint">${t('tpl.offlineCopy', 'Offline – these are your templates as last seen.')}</p>`}
+      ${tab === 'mine' && mine.data?.setup && html`<p class="small faint">${t('tpl.setupNote', 'Templates saved to your account show up here once you’ve set up the Community.')}</p>`}
     </div>
   <//>`;
 }

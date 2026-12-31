@@ -5963,5 +5963,7 @@
   "skin.christmas": "Natale",
   "plus.hint.christmas": "Abete, mirtillo rosso e luce di candela",
   "err.patchNoFitCrc": "La patch del ROM hack non corrisponde a questo file del gioco: è fatta per {game} con CRC32 {expected}, questo file ha {found}. Scegli quella copia del gioco come ROM di base.",
-  "err.patchNoFitAnyGame": "la copia"
+  "err.patchNoFitAnyGame": "la copia",
+  "acctErr.hubSetup": "Configura prima la community (apri Community – ci vogliono pochi secondi), poi riprova.",
+  "tpl.setupNote": "I modelli salvati nel tuo account compaiono qui non appena hai configurato la community."
 }

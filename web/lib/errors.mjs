@@ -43,6 +43,8 @@ function accountError({ code, field, retryAfter } = {}) {
     opt_in_required: t('acctErr.optIn', 'Turn on “Show my runs on my profile” first.'),
     not_configured: t('acctErr.notConfigured', 'The account service isn’t ready yet – try again later.'),
     signed_in: t('acctErr.signedIn', 'You’re already signed in – sign out first to use another account.'),
+    // (an account that never set up the Community – #125: rule templates said "The account service had a problem")
+    hub_setup_required: t('acctErr.hubSetup', 'Set up the Community first (open Community – it takes a few seconds), then try again.'),
   }[code] || t('acctErr.other', 'The account service had a problem – try again later.');
 }
 

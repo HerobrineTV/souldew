@@ -5963,5 +5963,7 @@
   "skin.christmas": "Weihnachten",
   "plus.hint.christmas": "Tanne, Cranberry und Kerzenschein",
   "err.patchNoFitCrc": "Der Patch des ROM-Hacks passt nicht zu dieser Spieldatei: Er ist für {game} mit CRC32 {expected} gemacht, diese Datei hat {found}. Wähle diese Kopie des Spiels als Basis-ROM.",
-  "err.patchNoFitAnyGame": "die Kopie"
+  "err.patchNoFitAnyGame": "die Kopie",
+  "acctErr.hubSetup": "Richte zuerst die Community ein (öffne Community – das dauert nur ein paar Sekunden) und versuch es dann noch einmal.",
+  "tpl.setupNote": "Vorlagen aus deinem Konto erscheinen hier, sobald du die Community eingerichtet hast."
 }
