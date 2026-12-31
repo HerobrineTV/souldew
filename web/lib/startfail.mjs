@@ -4,6 +4,13 @@
 import { t } from './i18n.mjs';
 import { serverErrorText } from './errors.mjs';
 
+/**
+ * Server codes that say the game file itself can't be made (a patch that doesn't fit this copy of the game, a wrong base
+ * ROM): the browser player would get the same answer – the fast player says it instead of falling back to it.
+ */
+export const ROM_MISFIT = ['patchNoFit', 'wrongBaseRom', 'patchResult'];
+export const romMisfit = (code) => ROM_MISFIT.includes(code);
+
 /** What went wrong, in plain words (one or two sentences). */
 export function startFailText(fail) {
   const rom = fail?.rom;

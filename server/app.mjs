@@ -2115,6 +2115,11 @@ export function startServer({ port = 7373, host = '127.0.0.1', background = true
   };
   // the game's own saves changed? (a fingerprint – see saveStamp)
   route('GET', /^\/api\/ctr\/savestamp$/, (req, m, url) => ({ stamp: saveStamp(ctr.get(url.searchParams.get('id')).save) }));
+  // the page saw only black from Vulkan (renderer "auto"): the next safer renderer, as after a crash in the first seconds
+  route('POST', /^\/api\/ctr\/stepdown$/, async (req) => {
+    const { id } = await readBody(req);
+    return { ok: ctr.stepDown(String(id || '')) };
+  });
   route('POST', /^\/api\/ctr\/stop$/, async (req) => {
     const { id } = await readBody(req);
     if (ctr.current?.id === id) ctr.stop();

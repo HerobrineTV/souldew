@@ -186,6 +186,8 @@ test('how a host ended, readable: Windows exception codes, signals, plain exit c
   assert.equal(exitText({ code: -1073741819, signal: null }), 'exit code 0xC0000005 (access violation)');
   assert.equal(exitText({ code: null, signal: 'SIGSEGV' }), 'signal SIGSEGV');
   assert.equal(exitText({ code: 1, signal: null }), 'exit code 1');
+  // the MinGW-built host's uncaught C++ exception (a player's 3DS game: exit code 541541187)
+  assert.equal(exitText({ code: 541541187, signal: null }), 'exit code 0x20474343 (uncaught C++ exception)');
   assert.equal(exitText({ error: 'spawn EACCES' }), 'spawn EACCES');
   assert.equal(exitText(null), '');
   assert.equal(redactHome('C:\\Users\\Jürgen\\AppData\\x', 'C:\\Users\\Jürgen'), '~\\AppData\\x');

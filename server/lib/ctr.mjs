@@ -278,6 +278,8 @@ const NTSTATUS = {
   0xc0000005: 'access violation', 0xc000001d: 'illegal instruction', 0xc00000fd: 'stack overflow', 0xc0000094: 'division by zero',
   0xc0000409: 'stack buffer overrun / fail-fast', 0xc0000374: 'heap corruption', 0xc0000135: 'a DLL is missing', 0xc0000139: 'a DLL entry point is missing',
   0xc0000142: 'a DLL failed to initialise', 0x40000015: 'abort', 0xe06d7363: 'C++ exception',
+  // (the host is built with MinGW: an exception nothing caught ends it with GCC's own code, "\x20GCC" – 541541187)
+  0x20474343: 'uncaught C++ exception',
 };
 
 /** How a host ended, readable: "exit code 0xC0000005 (access violation)", "signal SIGSEGV", "exit code 1". */
@@ -288,7 +290,7 @@ export function exitText(exit) {
   const c = Number(exit.code);
   if (!Number.isFinite(c)) return '';
   const u = c >>> 0;
-  if (u >= 0x40000000) return `exit code 0x${u.toString(16).toUpperCase()}${NTSTATUS[u] ? ` (${NTSTATUS[u]})` : ''}`;
+  if (u >= 0x40000000 || NTSTATUS[u]) return `exit code 0x${u.toString(16).toUpperCase()}${NTSTATUS[u] ? ` (${NTSTATUS[u]})` : ''}`;
   return `exit code ${c}`;
 }
 
@@ -519,19 +521,41 @@ export class CtrSessions {
   relaunch(s) {
     if (s.quit || this.current !== s || !s.auto || !s.renderer) return false;
     const next = nextRenderer(s.renderer);
-    if (!next || !rendererFailure({ exit: s.exit, events: s.events, ms: Date.now() - s.startedAt })) return false;
+    // (noPicture: the page saw only black from this renderer – stepDown ended the host for it)
+    if (!next || !(s.noPicture || rendererFailure({ exit: s.exit, events: s.events, ms: Date.now() - s.startedAt }))) return false;
+    const black = !!s.noPicture;
+    s.noPicture = false;
     const from = s.renderer;
     this.ended(s, s.exit, next);
     s.heldErrors = [];
     s.fellBack.push(from);
     this.onRendererFailed?.({ gpu: s.gpu || null, from, to: next });
-    s.log.push(`[souldew] the 3DS host ended in its first seconds with the renderer "${from}" – starting it again with "${next}"\n`);
+    s.log.push(black ? `[souldew] the 3DS host showed only black pictures with the renderer "${from}" – starting it again with "${next}"\n`
+      : `[souldew] the 3DS host ended in its first seconds with the renderer "${from}" – starting it again with "${next}"\n`);
     s.renderer = next;
     // (back to 1× resolution as well: a higher one asks more of a graphics card that just failed)
     s.scale = 1;
     s.args = withArg(withRenderer(s.args, next), '--scale', 1);
     this.run(s);
     for (const b of Object.values(s.lastCmds)) s.child?.stdin.write(b);
+    return true;
+  }
+
+  /**
+   * 3DS, renderer "auto" on Vulkan: the game runs but the page has seen nothing but black pictures from it
+   * (lib/ctrplayer.mjs watchBlack) – a driver that can't draw with it. The same step down as after a crash (relaunch:
+   * the next host runs with "compat", remembered for this card by onRendererFailed). False: not auto, not Vulkan, ended.
+   */
+  stepDown(id) {
+    const s = this.get(id);
+    if (!s.auto || s.renderer !== 'vulkan' || s.exit || s.quit || !s.child) return false;
+    s.noPicture = true;
+    try {
+      s.child.kill();
+    } catch {
+      s.noPicture = false;
+      return false;
+    }
     return true;
   }
 

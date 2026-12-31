@@ -21,6 +21,8 @@ const SCOPES = ['mine', 'saved', 'popular', 'new', 'friends'];
 export const clientKey = (localId, accountId) => createHash('sha256').update(`${localId}:${accountId}`).digest('base64url').slice(0, 32);
 
 const offline = (e) => e?.code === 'acctOffline';
+/** An account that never set up the Community: an older service refuses even its own templates with this (#125). */
+const setupNeeded = (e) => e?.vars?.code === 'hub_setup_required';
 const notFound = () => httpError(404, 'Template not found', 'acct', { code: 'not_found' });
 
 /**
@@ -81,7 +83,7 @@ export function createTemplates({ file, call, signedIn, accountId, service = nul
         try {
           await call(hubPath('/templates'), { method: 'POST', json: body });
         } catch (e) {
-          if (offline(e) || e?.status === 401) break; // later
+          if (offline(e) || e?.status === 401 || setupNeeded(e)) break; // later (the Community not set up yet: once it is)
           // refused for good (a name the filter won't take, the account's limit): it stays here, nothing lost
           if (e?.vars?.code === 'limit_reached' || e?.status === 429) break;
           continue;
@@ -113,8 +115,10 @@ export function createTemplates({ file, call, signedIn, accountId, service = nul
       // a template made while offline is still waiting here: shown with the rest
       return { templates: scope === 'mine' ? [...filtered(load().local, f), ...templates] : templates, local: false, offline: false };
     } catch (e) {
-      if (!offline(e) || scope !== 'mine') throw e;
-      return { templates: filtered([...load().local, ...(load().copies[accountId()] || [])], f), local: false, offline: true };
+      // (Community not set up: the ones kept here – the page says what brings the account's; never the whole list failing)
+      if ((!offline(e) && !setupNeeded(e)) || scope !== 'mine') throw e;
+      const kept = filtered([...load().local, ...(load().copies[accountId()] || [])], f);
+      return setupNeeded(e) ? { templates: kept, local: false, offline: false, setup: true } : { templates: kept, local: false, offline: true };
     }
   }
 
@@ -143,6 +147,8 @@ export function createTemplates({ file, call, signedIn, accountId, service = nul
     } catch (e) {
       // offline: kept here and uploaded with the next sync (private – sharing needs the service)
       if (offline(e)) return { template: newLocal({ ...body, visibility: 'private' }), offline: true };
+      // the Community not set up (an older service): a private one is kept here and goes up once it is – sharing needs it
+      if (setupNeeded(e) && (body.visibility || 'private') === 'private') return { template: newLocal({ ...body, visibility: 'private' }), setup: true };
       throw e;
     }
   }

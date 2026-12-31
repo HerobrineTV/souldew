@@ -5961,5 +5961,18 @@
   "set.snow": "Neige de Noël",
   "set.snowHint": "La neige tombe doucement sur souldew jusqu’au 6 janvier – jamais pendant une partie. Le thème Noël est dans la liste ci-dessus.",
   "skin.christmas": "Noël",
-  "plus.hint.christmas": "Sapin, canneberge et lueur de bougie"
+  "plus.hint.christmas": "Sapin, canneberge et lueur de bougie",
+  "err.patchNoFitCrc": "Le patch du ROM hack ne correspond pas à ce fichier de jeu : il a été fait pour {game} avec le CRC32 {expected}, ce fichier a {found}. Choisis cette copie du jeu comme ROM de base.",
+  "err.patchNoFitAnyGame": "la copie",
+  "acctErr.hubSetup": "Configure d’abord la communauté (ouvre Communauté – ça prend quelques secondes), puis réessaie.",
+  "tpl.setupNote": "Les modèles enregistrés dans ton compte apparaissent ici dès que tu as configuré la communauté.",
+  "app.windowLoopTitle": "La fenêtre de souldew plante sans arrêt",
+  "app.windowLoopText": "Elle s’est arrêtée plusieurs fois en une minute. Tes runs et tes sauvegardes ne risquent rien. Réessaie – si ça continue, quitte souldew, relance-le et envoie « Enregistrer le diagnostic » (Paramètres › À propos).",
+  "app.windowReloadedTitle": "La fenêtre a été rechargée",
+  "app.windowReloadedText": "La fenêtre de souldew s’est arrêtée de façon inattendue. Ce que tu as fait depuis ta dernière sauvegarde est peut-être perdu. Si ça se reproduit, envoie-nous « Enregistrer le diagnostic ».",
+  "lib.dropEmpty": "Aucun fichier dans ce dépôt",
+  "lib.dropEmptyText": "Depuis un zip, décompresse-le d’abord ; depuis Discord ou un navigateur, enregistre d’abord le fichier. Puis dépose-le ici.",
+  "play.slowRenderer": "Choisis « Automatique » comme rendu 3DS (Paramètres › À propos › Dépannage) : il dessine avec la carte graphique. Cela s’applique au prochain lancement du jeu.",
+  "play.slowWhySoftwareChosen": "Le rendu 3DS est réglé sur Logiciel : le jeu est dessiné sans la carte graphique, avec le seul processeur – c’est trop lent sur la plupart des ordinateurs.",
+  "ctr.rendererSwitchedBlack": "Le jeu n’affichait qu’une image noire avec Vulkan, souldew l’a donc relancé dans un mode Vulkan plus compatible. souldew s’en souvient pour cette carte graphique ; tu peux le changer dans Paramètres › À propos › Dépannage."
 }

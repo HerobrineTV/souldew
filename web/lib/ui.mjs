@@ -256,6 +256,10 @@ export async function saveDiagnostics(extra = {}) {
   for (const f of diagEntries('perf').filter((x) => x.type === 'nativeFallback').slice(-3)) {
     notes.push(`fast player: didn't start ${f.game || f.system || 'a game'} (${f.message || 'no reason given'}) – it ran in the browser player instead`);
   }
+  // (a blank window mid-game: the window's page crashed – electron/rendergone.mjs keeps the last ones across restarts)
+  for (const w of (Array.isArray(gpu?.windowGone) ? gpu.windowGone : []).slice(-3)) {
+    notes.push(`window: its page ended at ${w.at} (${w.reason || '?'}, exit code ${w.exitCode ?? '?'}) – ${w.action === 'ask' ? 'too often, the player was asked' : 'reloaded'}`);
+  }
   const dump = diagDump({ app: info ? { version: info.version, packaged: info.packaged, platform: info.platform } : null, ...(notes.length ? { notes } : {}), gpu, players, java, account: account ? { signedIn: account.signedIn === true, tier: account.tier || null } : null,
     userAgent: navigator.userAgent, lang: document.documentElement.lang, controllers: { pads, gamepads }, ...extra });
   const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-');

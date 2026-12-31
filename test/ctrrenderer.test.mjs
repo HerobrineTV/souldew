@@ -298,3 +298,49 @@ test('Software renderer: the stop, the step down and the slowdown name it and le
   const { slowTips } = await import('../web/lib/slowdown.mjs');
   assert.deepEqual(slowTips({ system: '3ds', backends: ['auto', 'd3d11'] }), ['azahar', 'power']);
 });
+
+// A Vulkan driver that runs the game but draws nothing: the page sees only black (lib/ctrplayer.mjs watchBlack) and asks
+// for the step down "auto" takes after a crash – the same relaunch, remembered for the card the same way.
+test('auto: only black from Vulkan → the page asks, the session goes on with compat (remembered); never for a fixed renderer or compat', async () => {
+  await quietly(async () => {
+    const ctr = sessions({ FAKE_FAIL: 'none' });
+    const failed = [];
+    ctr.onRendererFailed = (x) => failed.push(`${x.from}>${x.to}`);
+    const id = ctr.start({ rom: 'r', key: 'k-black', tools, renderer: 'vulkan', auto: true });
+    const p = page();
+    ctr.attach(id, p.res);
+    await until(() => p.messages().some((m) => /"loaded"/.test(m.text) && /"vulkan"/.test(m.text)));
+    assert.equal(ctr.stepDown(id), true);
+    await until(() => p.messages().some((m) => /"loaded"/.test(m.text) && /"compat"/.test(m.text)));
+    assert.deepEqual(failed, ['vulkan>compat']);
+    assert.equal(ctr.status().renderer, 'compat');
+    assert.equal(ctr.status().running, true);
+    assert.ok(!p.messages().some((m) => /"error"/.test(m.text)), 'no "stopped" on the page');
+    assert.match(ctr.current.log.join(''), /only black pictures with the renderer "vulkan" – starting it again with "compat"/);
+    assert.equal(ctr.stepDown(id), false, 'compat is as far as a black picture goes');
+    ctr.stop();
+    await until(() => ctr.current === null);
+    const fixed = sessions({ FAKE_FAIL: 'none' });
+    const id2 = fixed.start({ rom: 'r', key: 'k-black-fixed', tools, renderer: 'vulkan', auto: false });
+    assert.equal(fixed.stepDown(id2), false);
+    assert.throws(() => fixed.stepDown('nope'), (e) => e.code === 'noCtrSession');
+    fixed.stop();
+    await until(() => fixed.current === null);
+  });
+  const { readFileSync } = await import('node:fs');
+  const player = readFileSync(new URL('../web/lib/ctrplayer.mjs', import.meta.url), 'utf8');
+  assert.match(player, /if \(st\.auto && st\.renderer === 'vulkan' && black\.ms >= BLACK_STEP_MS\) return stepDownBlack\(\);/);
+  assert.match(player, /fetch\('\/api\/ctr\/stepdown'/);
+  assert.match(readFileSync(new URL('../web/views/play.mjs', import.meta.url), 'utf8'), /e\.data\.why === 'black' \? t\('ctr\.rendererSwitchedBlack'/);
+});
+
+test('the 3DS renderer set to Software by hand: the slowdown notice says so and leads to "Automatic"', async () => {
+  const { slowTips } = await import('../web/lib/slowdown.mjs');
+  assert.deepEqual(slowTips({ system: '3ds', ctrRenderer: 'software' }), ['renderer', 'azahar', 'power']);
+  assert.deepEqual(slowTips({ system: '3ds', ctrRenderer: 'auto' }), ['azahar', 'power'], 'auto stepped down by itself: Automatic is set already');
+  const { readFileSync } = await import('node:fs');
+  const dock = readFileSync(new URL('../web/views/playdock.mjs', import.meta.url), 'utf8');
+  assert.match(dock, /renderer: 'ctr-renderer'/);
+  assert.match(dock, /chosen \? t\('play\.slowWhySoftwareChosen'/);
+  assert.match(readFileSync(new URL('../web/views/play.mjs', import.meta.url), 'utf8'), /ctrRenderer: status\?\.config\?\.ctrRenderer \|\| null/);
+});

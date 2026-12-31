@@ -3,9 +3,9 @@ import { readFileSync, existsSync, mkdirSync, statSync } from 'node:fs';
 import { join, extname } from 'node:path';
 import { createHash } from 'node:crypto';
 import { CACHE_DIR } from './paths.mjs';
-import { loadFile, resolveId, ctrInfo } from './library.mjs';
+import { loadFile, resolveId, ctrInfo, catalog, nameLike } from './library.mjs';
 import { crc32Hex } from '../../shared/checksum.mjs';
-import { applyPatch, detectPatchFormat } from '../../shared/patchers.mjs';
+import { applyPatch, detectPatchFormat, describePatch } from '../../shared/patchers.mjs';
 import { identifyRom, isCtrExt } from '../../shared/romid.mjs';
 import { writeFileAtomic, httpError, logLine } from './fsutil.mjs';
 
@@ -79,7 +79,15 @@ export function preparePatchedRom(romId, patchId, onLog = () => {}, config = {})
   } catch (e) {
     // a patch for another copy of the game (or a damaged one) – an answer with a code, not a bare error 500 (#43: the
     // new-run assistant's check failed twice with nothing to say why)
-    throw httpError(422, `The patch doesn't fit this ROM (${e.message})`, 'patchNoFit', { detail: String(e.message || '').slice(0, 200) });
+    // which copy it was made for, when the patch or the catalog says so (Boundless Black 2 on a Black ROM: Black 2's
+    // D4427FD1 – the player sees which file to pick, not only the patcher's words)
+    const want = expectedBaseCrc(patch, patchId);
+    const detail = String(e.message || '').slice(0, 200);
+    if (want && want.crc !== baseCrc) {
+      const msg = `The patch doesn't fit this ROM: it was made for CRC32 ${want.crc}${want.game ? ` (${want.game})` : ''}, this one has ${baseCrc} (${e.message})`;
+      throw httpError(422, msg, 'patchNoFit', { detail, expected: want.crc, found: baseCrc, game: want.game });
+    }
+    throw httpError(422, `The patch doesn't fit this ROM (${e.message})`, 'patchNoFit', { detail });
   }
   const crc = crc32Hex(out);
   const s = ((Date.now() - t) / 1000).toFixed(1);
@@ -87,6 +95,38 @@ export function preparePatchedRom(romId, patchId, onLog = () => {}, config = {})
   if (known && crc !== known.resultCrc) throw httpError(422, `Unexpected patch result (CRC32 ${crc}, expected ${known.resultCrc}).`, 'patchResult', { name: known.name, found: crc, expected: known.resultCrc });
   writeFileAtomic(path, out);
   return { path, crc, sha1: sha1(out), size: out.length, baseCrc, header: identifyRom(out.subarray(0, 0x200), ext), fromCache: false, patchName: known?.name || fileNameOf(patchId), system: header?.system || ext, patchSha1: patchSha };
+}
+
+/**
+ * The copy of the game a patch was made for: { crc, game } – from the patch itself (BPS/UPS carry the source's CRC32),
+ * the catalog's hack (by the patch's SHA-1, then its file name) or the file an xdelta patch names as its source (a
+ * No-Intro name). null when nothing says. `game`: the catalog's title and region of that CRC32, or null.
+ */
+export function expectedBaseCrc(patch, patchId, cat = catalog()) {
+  const hex = (n) => (n >>> 0).toString(16).toUpperCase().padStart(8, '0');
+  const sha = sha1(patch);
+  let crc = KNOWN_PATCHES[sha]?.baseCrc || null;
+  let d = null;
+  try {
+    d = describePatch(patch);
+  } catch { /* an unreadable header: nothing from the patch */ }
+  if (!crc && d?.sourceCrc !== undefined) crc = hex(d.sourceCrc);
+  if (!crc) {
+    const hacks = (cat.hacks || []).filter((h) => h.baseCrc32).sort((a, b) => String(b.name).length - String(a.name).length);
+    const hack = hacks.find((h) => h.patchSha1 && h.patchSha1 === sha) || hacks.find((h) => nameLike(fileNameOf(patchId), h.name));
+    if (hack) crc = String(hack.baseCrc32).toUpperCase();
+  }
+  const dumps = (cat.games || []).flatMap((g) => (g.dumps || []).map((x) => ({ g, name: x.noIntroName, crc: String(x.crc32 || '').toUpperCase() })));
+  if (!crc && d?.sourceName) {
+    // ("Pokemon - Black Version 2 (USA, Europe).nds" – with or without the No-Intro name's later brackets)
+    const norm = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, '');
+    const src = norm(String(d.sourceName).replace(/\.[a-z0-9]{2,4}$/i, ''));
+    const hits = new Set(dumps.filter((x) => src && (norm(x.name) === src || norm(String(x.name).replace(/^([^(]*\([^)]*\)).*$/, '$1')) === src)).map((x) => x.crc));
+    if (hits.size === 1) crc = [...hits][0];
+  }
+  if (!crc) return null;
+  const g = dumps.find((x) => x.crc === crc)?.g;
+  return { crc, game: g ? `${g.title}${g.region ? ` (${g.region})` : ''}` : null };
 }
 
 export function fileSha1(path) {

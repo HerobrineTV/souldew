@@ -5961,5 +5961,18 @@
   "set.snow": "Neve di Natale",
   "set.snowHint": "La neve cade piano su souldew fino al 6 gennaio – mai mentre un gioco è in corso. Il tema Natale è nell’elenco qui sopra.",
   "skin.christmas": "Natale",
-  "plus.hint.christmas": "Abete, mirtillo rosso e luce di candela"
+  "plus.hint.christmas": "Abete, mirtillo rosso e luce di candela",
+  "err.patchNoFitCrc": "La patch del ROM hack non corrisponde a questo file del gioco: è fatta per {game} con CRC32 {expected}, questo file ha {found}. Scegli quella copia del gioco come ROM di base.",
+  "err.patchNoFitAnyGame": "la copia",
+  "acctErr.hubSetup": "Configura prima la community (apri Community – ci vogliono pochi secondi), poi riprova.",
+  "tpl.setupNote": "I modelli salvati nel tuo account compaiono qui non appena hai configurato la community.",
+  "app.windowLoopTitle": "La finestra di souldew continua a bloccarsi",
+  "app.windowLoopText": "Si è fermata più volte in un minuto. Le tue run e i tuoi salvataggi sono al sicuro. Riprova – se continua a succedere, chiudi souldew, riavvialo e inviaci «Salva diagnostica» (Impostazioni › Info).",
+  "app.windowReloadedTitle": "La finestra è stata ricaricata",
+  "app.windowReloadedText": "La finestra di souldew si è fermata all’improvviso. Quello che hai fatto dall’ultimo salvataggio potrebbe essere perso. Se succede di nuovo, inviaci «Salva diagnostica».",
+  "lib.dropEmpty": "Nessun file in quello che hai trascinato",
+  "lib.dropEmptyText": "Da uno zip, estrailo prima; da Discord o dal browser, salva prima il file. Poi trascinalo qui.",
+  "play.slowRenderer": "Scegli «Automatico» come renderer 3DS (Impostazioni › Info › Risoluzione dei problemi): disegna con la scheda grafica. Vale dal prossimo avvio del gioco.",
+  "play.slowWhySoftwareChosen": "Il renderer 3DS è impostato su Software: il gioco viene disegnato senza la scheda grafica, solo con il processore – è troppo lento sulla maggior parte dei computer.",
+  "ctr.rendererSwitchedBlack": "Il gioco mostrava solo un’immagine nera con Vulkan, quindi souldew lo ha riavviato in una modalità Vulkan più compatibile. souldew se lo ricorda per questa scheda grafica; puoi cambiarlo in Impostazioni › Info › Risoluzione dei problemi."
 }
