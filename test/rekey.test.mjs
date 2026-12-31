@@ -3,6 +3,7 @@
 // it, and its death was never seen. The same Pokémon is followed under its new key – only when nothing else can be it.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { registerHooks } from 'node:module';
 
 const ROOT = new URL('../', import.meta.url).href;
@@ -13,6 +14,20 @@ registerHooks({
 });
 const { RunDoc } = await import('../web/lib/doc.mjs');
 const R = await import('../web/lib/run.mjs');
+const D = await import('../web/lib/data.mjs');
+// (the catalog: which hacks are Complete FireRed Upgrade ones)
+const realFetch = globalThis.fetch;
+globalThis.fetch = async (url) => {
+  const path = String(url) === '/api/catalog' ? '/shared/data/catalog.json' : String(url);
+  if (!path.startsWith('/shared/')) throw new Error('offline');
+  const body = readFileSync(new URL('..' + path, import.meta.url), 'utf8');
+  return { ok: true, headers: { get: () => 'application/json' }, json: async () => JSON.parse(body) };
+};
+try {
+  await D.loadData();
+} finally {
+  globalThis.fetch = realFetch;
+}
 
 const RR = { id: 'rr', mode: 'soullink', game: { code: 'BPRE', system: 'gba', hackId: 'radical-red' }, players: { p1: { name: 'Ana' }, p2: { name: 'Ben' } } };
 function mkDoc(rules = { autoDeath: true }) {
@@ -25,7 +40,7 @@ function mkDoc(rules = { autoDeath: true }) {
 const OT = 'beefcafe';
 const mon = (pid, o = {}) => ({ key: `g3-${pid}-${OT}`, pid: parseInt(pid, 16), species: 4, nickname: 'EMBER', level: 14, hp: 40, maxHp: 40, metLocation: 88, metLevel: 5, ...o });
 const bulba = mon('0000b001', { species: 1, nickname: 'BULBA', metLocation: 89, metLevel: 3 });
-const apply = (d, party, o = {}, slot = 'p1') => R.applySnapshot(d, RR, 3, slot, { source: 'live', party, boxes: o.boxes ?? null, ...(o.box ? { box: o.box } : {}) }, o.opts);
+const apply = (d, party, o = {}, slot = 'p1') => R.applySnapshot(d, o.manifest || RR, 3, slot, { source: 'live', party, boxes: o.boxes ?? null, ...(o.box ? { box: o.box } : {}) }, o.opts);
 const areaOf = (d, key, slot = 'p1') => Object.entries(d.scan('enc:')).find(([k, e]) => k.endsWith(`:${slot}`) && e?.key === key)?.[0].replace(`:${slot}`, '');
 
 /** A run with p1's Charmander filed (the starter) and Bulbasaur, p2's partners; → { d, area } (Charmander's). */
@@ -109,6 +124,56 @@ test('never a guess: a twin in the game, more than one change at once, a Pokémo
   const rd = { familyRoot: (id) => (id === 5 ? 4 : id) };
   apply(d, [mon('7777aaaa', { species: 5, nickname: 'EMBER' }), bulba], { opts: { rd } });
   assert.equal(d.get(`enc:${area}:p1`).key, `g3-7777aaaa-${OT}`);
+});
+
+test('only Complete FireRed Upgrade hacks roll a PID anew: FireRed itself and other hacks never move a key', () => {
+  assert.equal(R.cfruRun(RR), true);
+  assert.equal(R.cfruRun({ game: { code: 'BPRE', hackId: 'unbound' } }), true);
+  const FR = { ...RR, game: { id: 'pokemon-firered', code: 'BPRE', system: 'gba' } };
+  assert.equal(R.cfruRun(FR), false);
+  assert.equal(R.cfruRun({ game: { code: 'BPEE', hackId: 'emerald-imperium' } }), false);
+  // a FireRed hack not in the catalog whose ROM has an expanded species table (CFRU's): one
+  const expanded = { romSpecies: { engine: 'expanded' } };
+  assert.equal(R.cfruRun(FR, expanded), true);
+  assert.equal(R.cfruRun({ game: { code: 'BPEE' } }, expanded), false, 'pokeemerald-expansion keeps the PID');
+  // FireRed: a Pokémon gone and one alike joined – two Pokémon, never the same one
+  const d = mkDoc();
+  apply(d, [mon('00001111')], { manifest: FR });
+  apply(d, [mon('00001111'), bulba], { manifest: FR });
+  const area = areaOf(d, `g3-00001111-${OT}`);
+  apply(d, [mon('7777aaaa'), bulba], { manifest: FR });
+  assert.equal(d.get(`enc:${area}:p1`).key, `g3-00001111-${OT}`, 'left alone');
+  // the hack not in the catalog, its ROM an expanded one: followed
+  const d2 = mkDoc();
+  const opts = { rd: { romSpecies: { engine: 'expanded' } } };
+  apply(d2, [mon('00001111')], { manifest: FR, opts });
+  apply(d2, [mon('00001111'), bulba], { manifest: FR, opts });
+  apply(d2, [mon('7777aaaa'), bulba], { manifest: FR, opts });
+  assert.equal(d2.get(`enc:${area}:p1`).key, `g3-7777aaaa-${OT}`);
+});
+
+test('the PC not read: a Pokémon read before this session’s last read is never "new" – and a move is taken back once the old key is read again', () => {
+  // the twin was in the team earlier this session, then deposited (the PC isn't read): swapped back in for the tracked
+  // one between two reads – not a new PID
+  const twin = mon('0000aaaa');
+  let { d, area } = started();
+  apply(d, [mon('00001111'), bulba, twin]);
+  apply(d, [mon('00001111'), bulba]);
+  apply(d, [twin, bulba]);
+  assert.equal(d.get(`enc:${area}:p1`).key, `g3-00001111-${OT}`, 'left alone');
+  // a twin never read before swapped in: taken for the new PID – until the old key turns up again (the PC, a state from
+  // before): back to it, and the twin is a Pokémon of its own
+  ({ d, area } = started());
+  apply(d, [mon('7777aaaa'), bulba]);
+  assert.equal(d.get(`enc:${area}:p1`).key, `g3-7777aaaa-${OT}`);
+  const res = apply(d, [mon('00001111'), bulba, mon('7777aaaa')]);
+  assert.equal(d.get(`enc:${area}:p1`).key, `g3-00001111-${OT}`, 'back to the old key');
+  assert.ok(res.inbox.some((it) => it.mon.key === `g3-7777aaaa-${OT}`) || Object.values(d.scan('enc:')).some((e) => e?.key === `g3-7777aaaa-${OT}`), 'the twin is a Pokémon of its own');
+  // a state from before the mint: the old key alone again – back to it as well
+  ({ d, area } = started());
+  apply(d, [mon('7777aaaa'), bulba]);
+  apply(d, [mon('00001111'), bulba]);
+  assert.equal(d.get(`enc:${area}:p1`).key, `g3-00001111-${OT}`);
 });
 
 test('Shedinja: Nincada evolving is no new PID – Nincada’s encounter stays with the Ninjask, the copy takes nothing', () => {
