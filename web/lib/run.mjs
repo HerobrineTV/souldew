@@ -1592,6 +1592,92 @@ function liveMon(m, area, wasEgg = false) {
   };
 }
 
+/**
+ * A Pokémon whose PID the game rolled anew. Complete FireRed Upgrade hacks (Radical Red, Unbound) give a Pokémon another
+ * personality value when a mint or the nature changer changes its nature or an Ability Capsule its ability – and the
+ * key souldew knows it by (`g3-<PID>-<OTID>`) is the PID's: its encounter lost it (its SoulLink partner no longer
+ * followed it, its death was never seen) and it turned up as a new Pokémon. Taken as the same Pokémon only when nothing
+ * else can be: from one live read to the next (at most REKEY_WINDOW apart) exactly one Pokémon left the team for good
+ * – in neither the team nor the PC as read now – and exactly one new one, never seen before, joined it, with the same
+ * trainer, the same evolution line, met at the same place and level, with the same nickname – and no other Pokémon in
+ * the game has all of that too (two Pokémon alike in all of it are never told apart by a guess). Clones (`~2`) and
+ * Shedinja copies (`~shedinja`) are never moved. Gen 3–5, the games whose PID makes the nature and the ability.
+ * doc → Map(slot → { at, party: Map(key → traits), all: Set(key) }): the last live read.
+ */
+const lastRead = new WeakMap();
+const REKEY_WINDOW = 10000;
+/** The trainer part of a key: Gen 3 `g3-<PID>-<OTID>` → OTID, Gen 4–7 `<PID>-<TID>-<SID>` → `<TID>-<SID>`. */
+const keyTrainer = (key) => {
+  const p = String(key).split('-');
+  return p[0] === 'g3' ? p[2] : p.slice(1).join('-');
+};
+const traitsOf = (m) => ({ species: m.species, metLocation: m.metLocation ?? null, metLevel: m.metLevel ?? null, nickname: m.nickname ?? null, ot: keyTrainer(m.key), egg: !!m.isEgg });
+
+/** The Pokémon (`{ from, to }` keys) whose PID the game rolled anew in this live read – see lastRead – or null. */
+function rerolledMon(doc, slot, gen, snap, known, { ignored, extras, family, now = Date.now() }) {
+  const memo = lastRead.get(doc) || new Map();
+  lastRead.set(doc, memo);
+  const was = memo.get(slot);
+  if (snap.source !== 'live') {
+    memo.delete(slot);
+    return null;
+  }
+  const team = (snap.party || []).filter((m) => m?.key);
+  const all = [...team, ...(snap.boxes || []), ...(snap.box || [])].filter((m) => m?.key);
+  memo.set(slot, { at: now, party: new Map(team.map((m) => [m.key, traitsOf(m)])), all: new Set(all.map((m) => m.key)) });
+  if (gen < 3 || gen > 5 || !was || now - was.at > REKEY_WINDOW) return null;
+  const plain = (key) => typeof key === 'string' && !key.includes('~');
+  const here = new Set(all.map((m) => m.key));
+  const gone = [...was.party].filter(([k, t]) => plain(k) && !here.has(k) && !t.egg);
+  const joined = team.filter((m) => plain(m.key) && !was.all.has(m.key) && !m.isEgg && m.species !== SHEDINJA && !known.has(m.key) && !ignored[m.key] && !extras[m.key]);
+  if (gone.length !== 1 || joined.length !== 1) return null;
+  const [[from, t]] = gone;
+  const to = joined[0];
+  // (only a Pokémon the run follows: an encounter's, a bonus one, one set aside)
+  if (!known.has(from) && !ignored[from] && !extras[from]) return null;
+  const alike = (a, b) => a.ot === b.ot && a.metLocation !== null && a.metLocation === b.metLocation && a.metLevel === b.metLevel
+    && (a.nickname || '') === (b.nickname || '') && (a.species === b.species || family(a.species) === family(b.species));
+  if (!alike(t, traitsOf(to))) return null;
+  if (all.some((x) => x !== to && !x.isEgg && alike(t, traitsOf(x)))) return null;
+  // (a Random link draw that moved this encounter knows it by its key – it would put the old one back: left alone)
+  const id = `k:${from}`;
+  for (const rec of Object.values(doc.scan('draw:link:'))) {
+    if (Object.values(rec?.victims || {}).some((v) => v?.x === id || v?.b === id)) return null;
+  }
+  return { from, to: to.key };
+}
+
+/** Move what the run keeps under `slot`'s Pokémon `from` to its new key `to` (rerolledMon) – into `writes` and the pass's maps. */
+function rekeyMon(doc, slot, { from, to }, known, ignored, extras, writes) {
+  const k = known.get(from);
+  if (k) {
+    const enc = { ...k.enc, key: to };
+    writes[`enc:${k.area}:${slot}`] = enc;
+    known.delete(from);
+    known.set(to, { area: k.area, enc });
+  }
+  if (ignored[from]) {
+    writes[`ign:${slot}:${to}`] = ignored[from];
+    writes[`ign:${slot}:${from}`] = null;
+    ignored[to] = ignored[from];
+    delete ignored[from];
+  }
+  if (extras[from] && !extras[from].dead) {
+    writes[`extra:${slot}:${to}`] = extras[from];
+    writes[`extra:${slot}:${from}`] = null;
+    extras[to] = extras[from];
+    delete extras[from];
+  }
+  // a death recorded while the play view holds it, the Pokémon that were down when the rules started
+  for (const [area, h] of Object.entries(doc.scan(`${HELD_PREFIX}${slot}:`))) if (h?.key === from) writes[`${HELD_PREFIX}${slot}:${area}`] = { ...h, key: to };
+  const balls = doc.get(`balls:${slot}`, null);
+  if (Array.isArray(balls?.down) && balls.down.includes(from)) writes[`balls:${slot}`] = { ...balls, down: balls.down.map((x) => (x === from ? to : x)) };
+  const eggs = hatchedKeys.get(doc)?.get(slot);
+  if (eggs?.has(from)) eggs.add(to);
+  levelJumps.get(doc)?.delete(`${slot}:${from}`);
+  missingSince.get(doc)?.delete(`${slot}:${from}`);
+}
+
 /** doc → Map(`${slot}:${key}` → a level jump seen once, waiting for the next snapshot to confirm it). */
 const levelJumps = new WeakMap();
 const LEVEL_JUMP = 5;
@@ -1953,6 +2039,9 @@ export function applySnapshot(doc, manifest, gen, slot, snap, { auto = true, rd 
   const newCatches = [];
   const deaths = [];
   const writes = {};
+  // a Pokémon whose PID the game rolled anew (a mint, an Ability Capsule – Complete FireRed Upgrade): the same Pokémon
+  const rerolled = imp ? null : rerolledMon(doc, slot, gen, snap, known, { ignored, extras, family: (id) => (rd?.familyRoot ? rd.familyRoot(id, slot) : id) });
+  if (rerolled) rekeyMon(doc, slot, rerolled, known, ignored, extras, writes);
   const party = trustLevels(doc, slot, (snap.party || []).map((m) => ({ ...m, inParty: true })), known, snap.source);
   // (`box`: Gen 1's box chosen in the PC – a catch with a full team goes there, #83 –, the 3DS games' PC as read last
   // (#89, shared/live/gen67.mjs readCtrPc); not the PC as it is now, so nothing in it says a Pokémon is gone)
