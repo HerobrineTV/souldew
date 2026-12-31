@@ -1217,6 +1217,17 @@ export function markExtraDead(doc, manifest, slot, key, dead = true) {
 export const party = (doc, slot) => doc.get(`party:${slot}`, []);
 export const live = (doc, slot) => doc.get(`live:${slot}`, null);
 
+/**
+ * The badges a player's game has as far as souldew knows (`l` = live(doc, slot)): never fewer than the most it read –
+ * badges don't go down in a game, fewer is an older savestate or a stale read (#126: a German HeartGold read an older
+ * copy of its save every few seconds, and the level cap went 60 ↔ 42 with it). undefined while none were read.
+ */
+export function badgesOf(l) {
+  const b = l?.badges;
+  const best = Number.isInteger(l?.badgesBest) ? l.badgesBest : 0;
+  return Number.isInteger(b) ? Math.max(b, best) : best || b;
+}
+
 export function counts(doc, manifest) {
   const c = { linked: 0, dead: 0, failed: 0, waiting: 0 };
   const slots = slotsOf(manifest);
@@ -1273,7 +1284,7 @@ function baseLevelCap(doc, manifest, slot) {
   const l = live(doc, slot);
   // (HeartGold/SoulSilver: the badges as last read, 0 before – a boss marked beaten on the board counts as beaten;
   // Gen 7: the trials passed; the caps read from the game need badges read from the game itself)
-  const r = baseCap({ manifest, badges: profile.curated ? l?.badges ?? 0 : l?.badges, badgesRead: !!l?.badgesRead, trials: l?.trials,
+  const r = baseCap({ manifest, badges: profile.curated ? badgesOf(l) ?? 0 : badgesOf(l), badgesRead: !!l?.badgesRead, trials: l?.trials,
     romcaps: doc.get(`romcaps:${slot}`, null), defeated: profile.curated ? doc.scan('boss:') : {} });
   if (!r.boss) return r;
   if (profile.curated) return { ...r, boss: { ...r.boss, name: BOSS_NAMES()[r.boss.key] || r.boss.name } };
@@ -1607,6 +1618,19 @@ function trustLevels(doc, slot, party, known, source) {
     jumps.set(id, lv);
     return { ...m, level: before };
   });
+}
+
+/** What `id` evolves from, all the way back, by the official data (RunData.preEvolutions without a run's data). */
+function officialPreEvolutions(id) {
+  const from = pokeapi()?.evolvesFrom;
+  const out = [];
+  for (let cur = id; from;) {
+    const prev = from[cur];
+    if (!prev || prev === id || out.includes(prev)) break;
+    out.push(prev);
+    cur = prev;
+  }
+  return out;
 }
 
 /** Every Pokémon of a live party (eggs aside) is down. */
@@ -1979,6 +2003,7 @@ export function applySnapshot(doc, manifest, gen, slot, snap, { auto = true, rd 
   const autoDeath = auto && r.autoDeath && snap.source === 'live';
   const fellOnCatch = []; // new catches already at 0 HP: they die once their encounter is written
   const loose = looseLinker(doc, manifest, gen, slot, prog, all, known, { rd, ignored, extras, fromIntro, imp });
+  const preEvos = (id) => (rd?.preEvolutions ? rd.preEvolutions(id, slot) : officialPreEvolutions(id));
 
   for (const m of all) {
     if (m.isEgg || !m.species) continue;
@@ -2001,7 +2026,9 @@ export function applySnapshot(doc, manifest, gen, slot, snap, { auto = true, rd 
     if (k) {
       const patch = {};
       if (ignored[m.key]?.reason === UNLINKED) writes[`ign:${slot}:${m.key}`] = null; // (followed again – see setEncounter)
-      if (k.enc.species !== m.species) {
+      // (never back into what it evolved from: a Pokémon doesn't – that is an older savestate or a stale read, and
+      // taking it made the evolution come again with the next read: #126, "Porygon evolved into Porygon2" over and over)
+      if (k.enc.species !== m.species && !preEvos(k.enc.species).includes(m.species)) {
         patch.species = m.species;
         feedMsg(doc, manifest, { type: 'evolve', slot, area: k.area, msg: msg('feed.evolved', '{from} evolved into {to}', { from: { species: k.enc.species }, to: { species: m.species } }) });
       }
@@ -2168,7 +2195,8 @@ export function applySnapshot(doc, manifest, gen, slot, snap, { auto = true, rd 
     badges,
     // (the game said how many badges – a reader without them leaves the count at the last known or 0)
     ...(snap.badges !== undefined || prevLive?.badgesRead ? { badgesRead: true } : {}),
-    ...(Math.max(best, badges) > badges ? { badgesBest: best } : {}),
+    // (an imported save is where the player stands from now on – the most badges seen before it don't count)
+    ...(!imp && Math.max(best, badges) > badges ? { badgesBest: best } : {}),
     // Sun/Moon, Ultra Sun/Ultra Moon: the trials passed (their Z-Crystals in the bag) – the level cap goes by them
     ...(Number.isInteger(snap.trials) ? { trials: snap.trials } : Number.isInteger(prevLive?.trials) ? { trials: prevLive.trials } : {}),
     playTime: snap.playTime || prevLive?.playTime || null,

@@ -367,6 +367,22 @@ export class RunData {
     return cur;
   }
 
+  /**
+   * What `id` evolves from, all the way back – nearest first (Porygon-Z: Porygon2, Porygon). In the randomizer's data
+   * where this computer has it (its evolutions may be random), else the official ones.
+   */
+  preEvolutions(id, slot) {
+    const map = this._map(slot);
+    const out = [];
+    for (let cur = id; ;) {
+      const prev = map ? map.get(cur)?.evolvesFrom?.[0] : P?.evolvesFrom?.[cur];
+      if (!prev || prev === id || out.includes(prev)) break;
+      out.push(prev);
+      cur = prev;
+    }
+    return out;
+  }
+
   sprite(id, shiny, form = 0) {
     return spriteUrl(id, { gen: this.gen, shiny, form });
   }

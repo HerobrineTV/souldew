@@ -1144,12 +1144,23 @@ function readDS(entry, read, T, state) {
   // 1b) Gen 4 in the other languages (no pointer of their own): the save data through the NitroSDK module params
   // (*(0x02000BA8)+0x20 on HGSS/Pt, *(0x02000B70)+0x20 on DP) – its party, once the trainer there owns a Pokémon of it
   if (!core && gen === 4 && entry.scanOnly) {
-    const own = savedParty4(entry, read, T);
+    const own = savedParty4(entry, read, T, { trusted: !!state.ownSave });
     if (own) {
       state.saveBase = own.base;
       state.partyAddr = own.core;
       state.ownedTeam = true;
+      state.ownSave = true;
       return dsResult(entry, read, T, state, own.party);
+    }
+    // The save data the module params lead to held the trainer's own team in this session: that is where the team is
+    // (like the pointer of 1). Not readable right now – a Pokémon being rewritten, the save being written or loaded, the
+    // title screen after a reset – means nothing this poll, not a scan: the scan finds the older copies of the save data
+    // the game leaves in RAM, with the trainer's own team of back then (#126: a German HeartGold switched every few
+    // seconds between the team and an older save's – the levels, the level cap 60 ↔ 42 and Porygon2 evolving again and
+    // again).
+    if (state.ownSave) {
+      state.partyAddr = null;
+      return null;
     }
   }
   // 2) remembered address from a previous scan (Gen 5: one that isn't the trainer's own – picked before the save blocks
@@ -1239,9 +1250,10 @@ function ownedCopy(entry, read, T, addr, size) {
 
 /**
  * Gen 4 (any language): the save data the NitroSDK module params lead to and the party in it – only when the trainer in
- * its general block owns a Pokémon of that party. → { base, core, party } or null.
+ * its general block owns a Pokémon of that party (`trusted`: the place has held the trainer's own team in this session
+ * already – a team of traded Pokémon only is read there too). → { base, core, party } or null.
  */
-function savedParty4(entry, read, T) {
+function savedParty4(entry, read, T, { trusted = false } = {}) {
   if (!entry.partyMonsOffset) return null;
   const mp = read(/^(diamond|pearl)/.test(entry.id) ? 0x02000b70 : 0x02000ba8, 4);
   const mpv = mp ? u32le(mp, 0) : 0;
@@ -1250,7 +1262,7 @@ function savedParty4(entry, read, T) {
   const core = base + hex(entry.partyMonsOffset) - 8;
   if (base < 0x02000000 || core + 8 >= 0x02400000) return null;
   const party = readPartyCore(read, core, 236, 4, T);
-  return party && ownsTeam(entry, read, base, party) ? { base, core, party } : null;
+  return party && (trusted || ownsTeam(entry, read, base, party)) ? { base, core, party } : null;
 }
 
 /** Party, PC boxes and badges of a DS game whose party was found at state.partyAddr. */

@@ -298,3 +298,45 @@ test('#89 German HeartGold: after a trainer battle the beaten trainer\'s party i
   assert.deepEqual(readLiveParty(e, r.read, T, s2).party.map((m) => m.species), [155, 16]);
   assert.equal(s2.saveBase, base);
 });
+
+// #126 (a German HeartGold): the game leaves older copies of its save data in RAM – the trainer's own team of back then
+// in it. While the save data the module params lead to couldn't be read for a poll (a Pokémon being rewritten), the
+// scan took such a copy: the team, the levels and the level cap (60 ↔ 42) switched every few seconds, and Porygon2
+// "evolved" from Porygon again and again.
+test('#126 German HeartGold: once the save data the module params lead to held the team, an older copy of the save is never read', () => {
+  const e = findEntry(TABLE, { platform: 'nds', code: 'IPKD' });
+  const r = ram();
+  const base = 0x0227d4a0;
+  const now = [pk4({ pid: 0x0a0a0001, species: 233, level: 60 }), pk4({ pid: 0x0a0a0002, species: 157, level: 58 })];
+  const then = [pk4({ pid: 0x0a0a0001, species: 137, level: 41 }), pk4({ pid: 0x0a0a0002, species: 157, level: 42 })];
+  // the older copy of the save, lower in RAM – the trainer's own, with fewer badges
+  saveImage(r, e, 0x02150000, { mons: then, johto: 0b00111111 });
+  saveImage(r, e, base, { mons: now, johto: 0b11111111, kanto: 0b00000011 });
+  r.u32(0x02000ba8, 0x02111900); // NitroSDK module params → .bss; +0x20: the SaveData pointer
+  r.u32(0x02111920, base);
+  const state = {};
+  let res = readLiveParty(e, r.read, T, state);
+  assert.deepEqual(res.party.map((m) => [m.species, m.level]), [[233, 60], [157, 58]]);
+  assert.equal(res.badges, 10);
+  // a Pokémon of the team being rewritten (its checksum doesn't hold for a poll): nothing this poll – not the old copy
+  const core = base + 0xa0;
+  const keep = r.m.slice(core + 8 - 0x02000000, core + 8 + 236 - 0x02000000);
+  r.m[core + 8 + 0x20 - 0x02000000] ^= 0xff;
+  for (let i = 0; i < 3; i++) {
+    state.lastScan = 0;
+    assert.equal(readLiveParty(e, r.read, T, state), null, 'no team for that poll rather than the older save’s');
+  }
+  r.put(core + 8, keep);
+  res = readLiveParty(e, r.read, T, state);
+  assert.deepEqual(res.party.map((m) => [m.species, m.level]), [[233, 60], [157, 58]]);
+  assert.equal(res.badges, 10);
+  // the title screen after a reset: the pointer not set yet – nothing, and the team again once the save is loaded
+  r.u32(0x02111920, 0);
+  state.lastScan = 0;
+  assert.equal(readLiveParty(e, r.read, T, state), null);
+  r.u32(0x02111920, base);
+  assert.deepEqual(readLiveParty(e, r.read, T, state).party.map((m) => m.species), [233, 157]);
+  // a team of traded Pokémon only (none of them the trainer's own): still read where the team was found before
+  saveImage(r, e, base, { mons: [pk4({ pid: 0x0b0b0001, species: 25, level: 30, tid: 1, sid: 2 })], johto: 0b11111111 });
+  assert.deepEqual(readLiveParty(e, r.read, T, state).party.map((m) => m.species), [25]);
+});
