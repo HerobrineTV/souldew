@@ -1683,7 +1683,8 @@ export function GameSession({ session, mode }) {
     setManualFor(null);
     if (!m || !doc) return focusGame();
     if (encounter(doc, m.area, me)) setQuestions((qs) => qs.filter((x) => x !== m.q));
-    else if (m.made) doc.set(`area:${m.area}`, null); // (an area made for it and left empty goes again)
+    // (an area made for it and left empty goes again – only one made in this run's doc: never a curated route's own)
+    else if (m.made && !profileOf(manifest).curated && doc.get(`area:${m.area}`, null)) doc.set(`area:${m.area}`, null);
     focusGame();
   };
   const asked = !battle && mode === 'full' && !pendingLoad && !confirmReset && !manualFor && doc && manifest
@@ -2584,8 +2585,9 @@ function MissedPrompt({ missed, here, onDone, onCaught, onManual }) {
   // where the place sign says the player is, when that's still open – otherwise the first open area
   const hereKey = here ? areaOfHere(doc, manifest, gen, here) : null;
   // a place the sign names that is no area yet and isn't in a table (Gen 5 has none): offered first, under the sign's
-  // name – it becomes the area a partner's catch there files under too
-  const herePlace = hereKey && Number.isInteger(here.id) && here.name && !doc.get(`area:${hereKey}`, null) && !table.some((l) => l.id === here.id)
+  // name – it becomes the area a partner's catch there files under too. Not with a curated route list: its areas are
+  // built in (no area: entry, no table) – the sign's is one of the open areas already, not another place
+  const herePlace = own && hereKey && Number.isInteger(here.id) && here.name && !doc.get(`area:${hereKey}`, null) && !table.some((l) => l.id === here.id)
     ? { id: here.id, name: here.name } : null;
   const places = herePlace ? [herePlace, ...table] : table;
   const atHere = hereKey && areas.some((a) => a.key === hereKey) ? hereKey : here && places.some((l) => l.id === here.id) ? `loc:${here.id}` : null;
@@ -2597,7 +2599,11 @@ function MissedPrompt({ missed, here, onDone, onCaught, onManual }) {
   const areaKey = () => {
     // a typed name that is an open area's or a place's name: that one – not an area of its own a partner's never links to
     const pick = area === 'new' ? areaByName(name, areas, places) || 'new' : area;
-    if (herePlace && pick === `loc:${herePlace.id}`) return [areaForPlace(doc, manifest, gen, here, { create: true }), true];
+    if (herePlace && pick === `loc:${herePlace.id}`) {
+      const had = !!doc.get(`area:${hereKey}`, null);
+      const key = areaForPlace(doc, manifest, gen, here, { create: true });
+      return [key, !had && !!doc.get(`area:${key}`, null)];
+    }
     if (pick.startsWith('loc:')) {
       const had = !!doc.get(`area:${areaForCatch(doc, manifest, gen, +pick.slice(4), { create: false })}`, null);
       const key = areaForCatch(doc, manifest, gen, +pick.slice(4));

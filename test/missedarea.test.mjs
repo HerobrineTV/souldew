@@ -51,10 +51,32 @@ test('Gen 5: no place table – the sign’s place becomes the area a partner’
 test('the prompt offers and picks the sign’s place, and files a typed name under the area of that name', () => {
   const play = readFileSync(new URL('../web/views/play.mjs', import.meta.url), 'utf8');
   const fn = play.slice(play.indexOf('function MissedPrompt('), play.indexOf('function ScriptBridge('));
-  assert.match(fn, /const herePlace = hereKey && Number\.isInteger\(here\.id\) && here\.name && !doc\.get\(`area:\$\{hereKey\}`, null\) && !table\.some/);
+  assert.match(fn, /const herePlace = own && hereKey && Number\.isInteger\(here\.id\) && here\.name && !doc\.get\(`area:\$\{hereKey\}`, null\) && !table\.some/);
   assert.match(fn, /const places = herePlace \? \[herePlace, \.\.\.table\] : table;/);
   assert.match(fn, /here && places\.some\(\(l\) => l\.id === here\.id\) \? `loc:\$\{here\.id\}`/);
   assert.match(fn, /const pick = area === 'new' \? areaByName\(name, areas, places\) \|\| 'new' : area;/);
-  assert.match(fn, /if \(herePlace && pick === `loc:\$\{herePlace\.id\}`\) return \[areaForPlace\(doc, manifest, gen, here, \{ create: true \}\), true\];/);
+  assert.match(fn, /if \(herePlace && pick === `loc:\$\{herePlace\.id\}`\) \{\s*const had = !!doc\.get\(`area:\$\{hereKey\}`, null\);\s*const key = areaForPlace\(doc, manifest, gen, here, \{ create: true \}\);\s*return \[key, !had && !!doc\.get\(`area:\$\{key\}`, null\)\];/);
   assert.ok(fn.indexOf("if (pick !== 'new')") < fn.indexOf('custom-'), 'a custom area only for a name nothing has');
+});
+
+// HeartGold/SoulSilver (a curated route list): its areas are built in – no area: entry, no place table –, so the sign's
+// place stood a second time under "Other places in the game"; choosing that one marked the area as made just now, and
+// cancelling the manual entry then wrote area:<the route's key> = null, which went to the partners too.
+const HG = { id: 'hg', mode: 'soullink', game: { id: 'pokemon-heartgold', system: 'nds', code: 'IPKE' }, players: { p1: { name: 'Ana' }, p2: { name: 'Ben' } } };
+test('a curated run: the sign’s place is the open area it is, never offered again – and a cancel never takes a route’s area away', () => {
+  assert.equal(R.profileOf(HG).curated, true);
+  assert.deepEqual(R.locationChoices(HG, 4), [], 'no place table');
+  const d = mkDoc();
+  const here = { gen: 4, id: 149, name: 'Route 1' };
+  const key = R.areaForPlace(d, HG, 4, here, { create: true });
+  assert.equal(key, 'route-1', 'the route list’s own area');
+  assert.equal(d.get(`area:${key}`), undefined, 'nothing made in the doc – so nothing to take away');
+  assert.ok(R.openAreas(d, HG, 'p1').some((a) => a.key === key), 'offered as an open area');
+  const play = readFileSync(new URL('../web/views/play.mjs', import.meta.url), 'utf8');
+  const fn = play.slice(play.indexOf('function MissedPrompt('), play.indexOf('function ScriptBridge('));
+  assert.match(fn, /const own = !profileOf\(manifest\)\.curated;[\s\S]*const herePlace = own && /, 'the sign’s place only where areas are made');
+  // the manual entry cancelled: an area made for it goes again – only one in the doc, never in a curated run
+  const done = play.slice(play.indexOf('const manualDone = () => {'), play.indexOf('const asked = !battle'));
+  assert.match(done, /else if \(m\.made && !profileOf\(manifest\)\.curated && doc\.get\(`area:\$\{m\.area\}`, null\)\) doc\.set\(`area:\$\{m\.area\}`, null\);/);
+  assert.equal((done.match(/doc\.set\(/g) || []).length, 1);
 });
