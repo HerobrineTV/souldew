@@ -70,6 +70,45 @@ test('#126: an older read of the team never "evolves" a Pokémon back – nor ag
   assert.equal(evolves(d), 2);
 });
 
+test('#126: only a species the game showed this session is one it can’t go back from – a hand entry is corrected', () => {
+  // "Golbat" entered by hand for the Zubat caught there: linked to the Zubat by the next read, and a Zubat it is
+  const d = mkDoc();
+  R.setEncounter(d, SOLO, 'starter', 'p1', { outcome: 'caught', species: 42, nickname: '', level: 5, shiny: false, key: null }, { by: 'p1' });
+  const rd = { familyRoot: (id) => ({ 42: 41, 169: 41 })[id] || id };
+  const zubat = (o = {}) => ({ key: 'zb', species: 41, nickname: 'ZUBAT', level: 10, hp: 30, maxHp: 30, metLocation: 126, metLevel: 5, ...o });
+  R.applySnapshot(d, SOLO, 4, 'p1', { source: 'live', party: [zubat()], badges: 1 }, { rd });
+  assert.equal(d.get('enc:starter:p1').key, 'zb');
+  assert.equal(d.get('enc:starter:p1').species, 41, 'the Zubat it is, not the Golbat entered');
+  assert.equal(evolves(d), 0, 'no "Golbat evolved into Zubat"');
+  // a species changed by hand on a tracked Pokémon (never shown by the game) is the game's again with the next read
+  R.setEncounter(d, SOLO, 'starter', 'p1', { species: 42 }, { by: 'p1' });
+  R.applySnapshot(d, SOLO, 4, 'p1', { source: 'live', party: [zubat()], badges: 1 }, { rd });
+  assert.equal(d.get('enc:starter:p1').species, 41);
+  // what the game showed it as this session stays: a real Golbat doesn't go back to the Zubat of an older read
+  R.applySnapshot(d, SOLO, 4, 'p1', { source: 'live', party: [zubat({ species: 42, nickname: 'GOLBAT', level: 22 })], badges: 1 }, { rd });
+  assert.equal(d.get('enc:starter:p1').species, 42);
+  R.applySnapshot(d, SOLO, 4, 'p1', { source: 'live', party: [zubat({ level: 21 })], badges: 1 }, { rd });
+  assert.equal(d.get('enc:starter:p1').species, 42);
+});
+
+test('#126: a randomizer without its log here – a random evolution into an official pre-evolution is taken', () => {
+  const RND = { ...SOLO, randomizer: { enabled: true } };
+  const raichu = (o = {}) => ({ key: 'rc', species: 26, nickname: 'RAICHU', level: 30, hp: 80, maxHp: 80, metLocation: 126, metLevel: 20, ...o });
+  const d = mkDoc();
+  const noLog = { hasEvolutions: () => false, preEvolutions: (id) => ({ 26: [25, 172], 25: [172] })[id] || [], familyRoot: (id) => id };
+  R.applySnapshot(d, RND, 4, 'p1', { source: 'live', party: [raichu()], badges: 3 }, { rd: noLog });
+  const area = `enc:${Object.entries(d.scan('enc:')).find(([, e]) => e?.key === 'rc')[0]}`;
+  R.applySnapshot(d, RND, 4, 'p1', { source: 'live', party: [raichu({ species: 25, nickname: 'PIKACHU', level: 32 })], badges: 3 }, { rd: noLog });
+  assert.equal(d.get(area).species, 25, 'Raichu evolved into Pikachu in this game');
+  assert.equal(evolves(d), 1);
+  // with the randomizer's log here, its evolutions decide: Raichu from Pikachu there – an older read is no evolution
+  const d2 = mkDoc();
+  const log = { ...noLog, hasEvolutions: () => true };
+  R.applySnapshot(d2, RND, 4, 'p1', { source: 'live', party: [raichu()], badges: 3 }, { rd: log });
+  R.applySnapshot(d2, RND, 4, 'p1', { source: 'live', party: [raichu({ species: 25, nickname: 'PIKACHU' })], badges: 3 }, { rd: log });
+  assert.equal(d2.get(area).species, 26);
+});
+
 test('#126: the level cap goes by the most badges seen – an older read with fewer doesn’t move it back', () => {
   const d = mkDoc({ levelCaps: 'warn' });
   const snap = (badges) => R.applySnapshot(d, SOLO, 4, 'p1', { source: 'live', party: [porygon({ species: 233 })], badges });

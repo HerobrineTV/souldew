@@ -1592,6 +1592,13 @@ export const levelOneWild = (manifest) => !!(manifest?.randomizer?.enabled || ma
 /** doc → Map(slot → Set(key)): the Pokémon the app saw as eggs this session (see applySnapshot's `wasEgg`). */
 const hatchedKeys = new WeakMap();
 
+/**
+ * doc → Map(`<slot>:<key>` → Set(species)): what each Pokémon was read from the game as this session. A Pokémon never
+ * turns back into what it evolved from (#126) – but only a species the game itself showed for it is one it evolved
+ * from: one entered by hand (a Golbat that is a Zubat) or set before this session is corrected by the next read.
+ */
+const speciesRead = new WeakMap();
+
 /** `wasEgg`: the app saw this Pokémon as an egg – an untracked one keeps that mark in the live team (hatchedMon). */
 function liveMon(m, area, wasEgg = false) {
   // nature, ability, IVs, EVs as the reader got them (shared/monstats.mjs) – the board's Pokémon details; an egg's stay out
@@ -1741,6 +1748,9 @@ function shedinjaApart(snap, known) {
   for (const k of lists) out[k] = snap[k].map((m) => (copy(m) ? { ...m, key: `${m.key}${SHEDINJA_TAG}` } : m));
   return out;
 }
+
+/** What `id` evolves from, all the way back: in the run's data `rd` (a randomizer's evolutions), else the official. */
+const preEvolutionsIn = (rd, id, slot) => (rd?.preEvolutions ? rd.preEvolutions(id, slot) : officialPreEvolutions(id));
 
 /** What `id` evolves from, all the way back, by the official data (RunData.preEvolutions without a run's data). */
 function officialPreEvolutions(id) {
@@ -1997,7 +2007,10 @@ function looseLinker(doc, manifest, gen, slot, prog, all, known, { rd, ignored, 
       }
       if (i < 0) return undefined;
       const [l] = loose.splice(i, 1);
-      const enc = { ...l.enc, key: m.key, ...(m.metLocation != null && l.enc.metLocation == null ? { metLocation: m.metLocation } : {}) };
+      // (the species as the game has it: "Golbat" entered by hand for the Zubat caught there is that Zubat – it never
+      // evolved back, the entry was wrong)
+      const back = l.enc.species !== m.species && preEvolutionsIn(rd, l.enc.species, slot).includes(m.species);
+      const enc = { ...l.enc, key: m.key, ...(back ? { species: m.species } : {}), ...(m.metLocation != null && l.enc.metLocation == null ? { metLocation: m.metLocation } : {}) };
       writes[`enc:${l.area}:${slot}`] = enc;
       if (ignored[m.key]) writes[`ign:${slot}:${m.key}`] = null; // (taken off by hand before – followed again)
       const k = { area: l.area, enc };
@@ -2131,7 +2144,13 @@ export function applySnapshot(doc, manifest, gen, slot, snap, { auto = true, rd 
   const autoDeath = auto && r.autoDeath && snap.source === 'live';
   const fellOnCatch = []; // new catches already at 0 HP: they die once their encounter is written
   const loose = looseLinker(doc, manifest, gen, slot, prog, all, known, { rd, ignored, extras, fromIntro, imp });
-  const preEvos = (id) => (rd?.preEvolutions ? rd.preEvolutions(id, slot) : officialPreEvolutions(id));
+  // what the game showed each Pokémon as this session (see speciesRead) – a step back is a stale read only from one of those
+  const readAs = speciesRead.get(doc) || new Map();
+  speciesRead.set(doc, readAs);
+  // (a randomized game whose evolutions this computer doesn't have – no log here: the official ones may be wrong there,
+  // Raichu may evolve into Pikachu – takes every species the game shows)
+  const evosUnknown = !!manifest?.randomizer?.enabled && !(rd?.hasEvolutions ? rd.hasEvolutions(slot) : false);
+  const backwards = (key, from, to) => !evosUnknown && !!readAs.get(`${slot}:${key}`)?.has(from) && preEvolutionsIn(rd, from, slot).includes(to);
 
   for (const m of all) {
     if (m.isEgg || !m.species) continue;
@@ -2155,8 +2174,9 @@ export function applySnapshot(doc, manifest, gen, slot, snap, { auto = true, rd 
       const patch = {};
       if (ignored[m.key]?.reason === UNLINKED) writes[`ign:${slot}:${m.key}`] = null; // (followed again – see setEncounter)
       // (never back into what it evolved from: a Pokémon doesn't – that is an older savestate or a stale read, and
-      // taking it made the evolution come again with the next read: #126, "Porygon evolved into Porygon2" over and over)
-      if (k.enc.species !== m.species && !preEvos(k.enc.species).includes(m.species)) {
+      // taking it made the evolution come again with the next read: #126, "Porygon evolved into Porygon2" over and over.
+      // Only from a species the game showed it as this session – one entered by hand is corrected, see `backwards`)
+      if (k.enc.species !== m.species && !backwards(m.key, k.enc.species, m.species)) {
         patch.species = m.species;
         // (an encounter a Shedinja copy had taken over before it was keyed apart goes back to its Ninjask quietly)
         if (!(k.enc.species === SHEDINJA && NINCADA_LINE.includes(m.species))) feedMsg(doc, manifest, { type: 'evolve', slot, area: k.area, msg: msg('feed.evolved', '{from} evolved into {to}', { from: { species: k.enc.species }, to: { species: m.species } }) });
@@ -2266,6 +2286,15 @@ export function applySnapshot(doc, manifest, gen, slot, snap, { auto = true, rd 
       inbox.push({ mon: m, guess, occupied: !!occupied, reason: !guess ? (hatched ? 'egg' : special ? 'special' : 'unknown') : occupied ? 'occupied' : shinyHold ? 'shiny' : dupe ? 'dupe' : 'manual',
         ...(dupe ? { dupeArea: dupe.area, ...(dupe.missed ? { dupeMissed: true } : {}) } : {}),
         where: m.metLocation !== null && m.metLocation !== undefined ? locationName(gen, m.metLocation) : '' });
+    }
+  }
+
+  if (!imp) {
+    for (const m of all) {
+      if (m.isEgg || !m.species || !m.key) continue;
+      const id = `${slot}:${m.key}`;
+      if (!readAs.has(id)) readAs.set(id, new Set());
+      readAs.get(id).add(m.species);
     }
   }
 

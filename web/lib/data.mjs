@@ -367,6 +367,11 @@ export class RunData {
     return cur;
   }
 
+  /** Does this computer have the run's own evolution data for `slot` (a randomizer's log – see _map)? */
+  hasEvolutions(slot) {
+    return !!this._map(slot);
+  }
+
   /**
    * What `id` evolves from, all the way back – nearest first (Porygon-Z: Porygon2, Porygon). In the randomizer's data
    * where this computer has it (its evolutions may be random), else the official ones.
