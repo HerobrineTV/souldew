@@ -5971,5 +5971,8 @@
   "app.windowReloadedTitle": "La finestra è stata ricaricata",
   "app.windowReloadedText": "La finestra di souldew si è fermata all’improvviso. Quello che hai fatto dall’ultimo salvataggio potrebbe essere perso. Se succede di nuovo, inviaci «Salva diagnostica».",
   "lib.dropEmpty": "Nessun file in quello che hai trascinato",
-  "lib.dropEmptyText": "Da uno zip, estrailo prima; da Discord o dal browser, salva prima il file. Poi trascinalo qui."
+  "lib.dropEmptyText": "Da uno zip, estrailo prima; da Discord o dal browser, salva prima il file. Poi trascinalo qui.",
+  "play.slowRenderer": "Scegli «Automatico» come renderer 3DS (Impostazioni › Info › Risoluzione dei problemi): disegna con la scheda grafica. Vale dal prossimo avvio del gioco.",
+  "play.slowWhySoftwareChosen": "Il renderer 3DS è impostato su Software: il gioco viene disegnato senza la scheda grafica, solo con il processore – è troppo lento sulla maggior parte dei computer.",
+  "ctr.rendererSwitchedBlack": "Il gioco mostrava solo un’immagine nera con Vulkan, quindi souldew lo ha riavviato in una modalità Vulkan più compatibile. souldew se lo ricorda per questa scheda grafica; puoi cambiarlo in Impostazioni › Info › Risoluzione dei problemi."
 }

@@ -68,15 +68,17 @@ export class SlowWatch {
  *                can draw with OpenGL where Vulkan fails (NVIDIA on Windows, azahar#2819: the built-in player then
  *                falls back to its Software renderer, far too slow on most PCs). The graphics backend tip isn't given
  *                there: the 3DS host draws the game itself, the backend only shows its pictures
+ * - 'renderer' – a 3DS game with the Software renderer chosen by hand (Settings › About › 3DS renderer): "Automatic"
+ *                draws with the graphics card (and steps down by itself where Vulkan doesn't work) – first
  * - 'power'    – always: plugged in / a performance power plan, other programs closed
  * Switching the DS core is no tip: DeSmuME needs as long per frame there as melonDS (Platinum, Route 201, M1:
  * 11.5–12.5 ms against 11.7–14.4 ms, with frame skipping 11.0–12.7 ms – not the factor of two such a PC lacks).
  * `system`: 'nds' | 'gba' | …, `backends`: the graphics backends this platform offers (shared/gpu.mjs gpuBackends).
- * `native`: the game runs in the fast player already – then only the power tip is left (it is the melonDS app's own
+ * `ctrRenderer`: the 3DS renderer setting (config.ctrRenderer). `native`: the game runs in the fast player already – then only the power tip is left (it is the melonDS app's own
  * engine, and the graphics backend doesn't draw the game there); `nativeOff`: the fast player could take it.
  */
-export function slowTips({ system, backends = [], native = false, nativeOff = false }) {
-  if (system === '3ds') return ['azahar', 'power'];
+export function slowTips({ system, backends = [], native = false, nativeOff = false, ctrRenderer = null }) {
+  if (system === '3ds') return ctrRenderer === 'software' ? ['renderer', 'azahar', 'power'] : ['azahar', 'power'];
   if (native) return ['power'];
   const tips = [];
   if (nativeOff) tips.push('native');

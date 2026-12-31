@@ -908,13 +908,14 @@ export function GameSession({ session, mode }) {
       // the 3DS player stepped down to a safer renderer by itself (Settings › About › Troubleshooting › 3DS renderer: Automatic)
       if (e.data?.type === 'emu-renderer' && target.system === '3ds') {
         const labels = { compat: t('set.ctrRendererCompat', 'Vulkan (compatibility)'), software: t('set.ctrRendererSoftware', 'Software') };
-        diag('perf', { type: 'ctrRenderer', from: String(e.data.from || ''), to: String(e.data.to || '') });
+        diag('perf', { type: 'ctrRenderer', from: String(e.data.from || ''), to: String(e.data.to || ''), why: e.data.why === 'black' ? 'black' : 'crash' });
         // (Software: on most PCs far too slow to play, and Azahar's own Software renderer has crashed there too (#98) – the
         // Azahar app with OpenGL is what plays the game on such a card: the toast leads there)
         const soft = e.data.to === 'software';
         toast({ kind: 'warn', ...(soft ? { ttl: 30000 } : {}), title: t('ctr.rendererSwitched', '3DS player: now with {mode}', { mode: labels[e.data.to] || String(e.data.to) }),
           text: soft ? t('ctr.rendererSoftwareAzahar', 'Vulkan doesn’t work with this graphics card or its driver, so the game now runs without the graphics card – very slow on most computers, and it may stop. To play properly, use the Azahar app for 3DS games (Settings › Games): it plays the same games with live tracking and can use the graphics card with OpenGL.')
-            : t('ctr.rendererSwitchedCompat', 'The game stopped right after starting, so souldew started it again in a more compatible Vulkan mode. souldew remembers this for this graphics card; you can change it in Settings › About › Troubleshooting.'),
+            : e.data.why === 'black' ? t('ctr.rendererSwitchedBlack', 'The game showed only a black picture with Vulkan, so souldew started it again in a more compatible Vulkan mode. souldew remembers this for this graphics card; you can change it in Settings › About › Troubleshooting.')
+              : t('ctr.rendererSwitchedCompat', 'The game stopped right after starting, so souldew started it again in a more compatible Vulkan mode. souldew remembers this for this graphics card; you can change it in Settings › About › Troubleshooting.'),
           action: { label: t('play.slowSettings', 'Open Settings'), run: () => navigate('settings', settingsLink(soft ? 'emulator-for' : 'ctr-renderer')) } });
       }
       // the 3DS game runs but has shown nothing but black for a while (lib/ctrplayer.mjs watchBlack): a cut-off copy of the
@@ -1769,7 +1770,7 @@ export function GameSession({ session, mode }) {
         }
         if (watch.add(fps)) {
           const reached = watch.reached();
-          const tips = slowTips({ system: target.system, backends: window.sls ? gpuBackends(PLATFORM) : [], native: nativeOn, nativeOff: !nativeOn && target.system !== '3ds' && !!status?.native?.cores?.[target.system] });
+          const tips = slowTips({ system: target.system, backends: window.sls ? gpuBackends(PLATFORM) : [], native: nativeOn, nativeOff: !nativeOn && target.system !== '3ds' && !!status?.native?.cores?.[target.system], ctrRenderer: status?.config?.ctrRenderer || null });
           // (3DS: the renderer it runs with – 'software' when Vulkan didn't work on this graphics card: the notice says so)
           const renderer = target.system === '3ds' ? e.perf?.()?.renderer || null : null;
           setSlow({ reached, tips, renderer });
