@@ -5965,5 +5965,9 @@
   "err.patchNoFitCrc": "La patch del ROM hack non corrisponde a questo file del gioco: è fatta per {game} con CRC32 {expected}, questo file ha {found}. Scegli quella copia del gioco come ROM di base.",
   "err.patchNoFitAnyGame": "la copia",
   "acctErr.hubSetup": "Configura prima la community (apri Community – ci vogliono pochi secondi), poi riprova.",
-  "tpl.setupNote": "I modelli salvati nel tuo account compaiono qui non appena hai configurato la community."
+  "tpl.setupNote": "I modelli salvati nel tuo account compaiono qui non appena hai configurato la community.",
+  "app.windowLoopTitle": "La finestra di souldew continua a bloccarsi",
+  "app.windowLoopText": "Si è fermata più volte in un minuto. Le tue run e i tuoi salvataggi sono al sicuro. Riprova – se continua a succedere, chiudi souldew, riavvialo e inviaci «Salva diagnostica» (Impostazioni › Info).",
+  "app.windowReloadedTitle": "La finestra è stata ricaricata",
+  "app.windowReloadedText": "La finestra di souldew si è fermata all’improvviso. Quello che hai fatto dall’ultimo salvataggio potrebbe essere perso. Se succede di nuovo, inviaci «Salva diagnostica»."
 }

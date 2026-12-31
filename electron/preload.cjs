@@ -11,6 +11,8 @@ contextBridge.exposeInMainWorld('sls', {
   appInfo: () => ipcRenderer.invoke('app-info'),
   // Graphics backend of this session, Chromium switches, GPU feature status and graphics cards (Settings, diagnostics).
   gpuInfo: () => ipcRenderer.invoke('gpu-info'),
+  // The window was reloaded because its page crashed: { reason } once, null otherwise.
+  windowRecovered: () => ipcRenderer.invoke('window-recovered'),
   // Quit and start again (asks first when the game has unsaved progress).
   relaunch: () => ipcRenderer.invoke('relaunch'),
   // Progress since the last in-game save: { title, text, keep, quit } (UI language) or null – closing asks first.

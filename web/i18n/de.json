@@ -5965,5 +5965,9 @@
   "err.patchNoFitCrc": "Der Patch des ROM-Hacks passt nicht zu dieser Spieldatei: Er ist für {game} mit CRC32 {expected} gemacht, diese Datei hat {found}. Wähle diese Kopie des Spiels als Basis-ROM.",
   "err.patchNoFitAnyGame": "die Kopie",
   "acctErr.hubSetup": "Richte zuerst die Community ein (öffne Community – das dauert nur ein paar Sekunden) und versuch es dann noch einmal.",
-  "tpl.setupNote": "Vorlagen aus deinem Konto erscheinen hier, sobald du die Community eingerichtet hast."
+  "tpl.setupNote": "Vorlagen aus deinem Konto erscheinen hier, sobald du die Community eingerichtet hast.",
+  "app.windowLoopTitle": "Das Fenster von souldew stürzt immer wieder ab",
+  "app.windowLoopText": "Es ist innerhalb einer Minute mehrmals stehen geblieben. Deine Runs und Spielstände sind sicher. Versuch es noch einmal – passiert es weiter, beende souldew, starte es neu und schick uns „Diagnose speichern“ (Einstellungen › Info).",
+  "app.windowReloadedTitle": "Das Fenster wurde neu geladen",
+  "app.windowReloadedText": "Das Fenster von souldew ist unerwartet stehen geblieben. Was seit deinem letzten Speichern passiert ist, kann verloren sein. Passiert es wieder, schick uns bitte „Diagnose speichern“."
 }

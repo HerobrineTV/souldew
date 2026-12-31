@@ -5965,5 +5965,9 @@
   "err.patchNoFitCrc": "Le patch du ROM hack ne correspond pas à ce fichier de jeu : il a été fait pour {game} avec le CRC32 {expected}, ce fichier a {found}. Choisis cette copie du jeu comme ROM de base.",
   "err.patchNoFitAnyGame": "la copie",
   "acctErr.hubSetup": "Configure d’abord la communauté (ouvre Communauté – ça prend quelques secondes), puis réessaie.",
-  "tpl.setupNote": "Les modèles enregistrés dans ton compte apparaissent ici dès que tu as configuré la communauté."
+  "tpl.setupNote": "Les modèles enregistrés dans ton compte apparaissent ici dès que tu as configuré la communauté.",
+  "app.windowLoopTitle": "La fenêtre de souldew plante sans arrêt",
+  "app.windowLoopText": "Elle s’est arrêtée plusieurs fois en une minute. Tes runs et tes sauvegardes ne risquent rien. Réessaie – si ça continue, quitte souldew, relance-le et envoie « Enregistrer le diagnostic » (Paramètres › À propos).",
+  "app.windowReloadedTitle": "La fenêtre a été rechargée",
+  "app.windowReloadedText": "La fenêtre de souldew s’est arrêtée de façon inattendue. Ce que tu as fait depuis ta dernière sauvegarde est peut-être perdu. Si ça se reproduit, envoie-nous « Enregistrer le diagnostic »."
 }
