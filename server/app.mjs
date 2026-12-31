@@ -2120,6 +2120,11 @@ export function startServer({ port = 7373, host = '127.0.0.1', background = true
     const { id } = await readBody(req);
     return { ok: ctr.stepDown(String(id || '')) };
   });
+  // ... and a picture came with the safer renderer: the step down is remembered for this graphics card
+  route('POST', /^\/api\/ctr\/picture$/, async (req) => {
+    const { id } = await readBody(req);
+    return { ok: ctr.pictureShown(String(id || '')) };
+  });
   route('POST', /^\/api\/ctr\/stop$/, async (req) => {
     const { id } = await readBody(req);
     if (ctr.current?.id === id) ctr.stop();

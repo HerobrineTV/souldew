@@ -3,7 +3,7 @@
 // area list on the fly from the catch locations the players report.
 import { PROGRESSION, VANILLA_CAPS, areaForMetLocation, hgssCaps, prettyTrainer } from '/shared/routes.mjs';
 import { baseCap, isHgssRun, levelChange, uprLevel } from '/shared/caps.mjs';
-import { gen4data, speciesName, pokeapi, giftItemName, itemNameByKey, gameById as catalogGame, typeLabel } from './data.mjs';
+import { gen4data, speciesName, pokeapi, giftItemName, itemNameByKey, gameById as catalogGame, hackById, typeLabel } from './data.mjs';
 import { t, currentLang } from './i18n.mjs';
 import { ALL_SLOTS, slotsOf, runMode, isNuzlocke, isTogether, othersOf, runSection } from '/shared/slots.mjs';
 import { gameInfo, cleanGameInfo } from '/shared/playtogether.mjs';
@@ -1592,6 +1592,13 @@ export const levelOneWild = (manifest) => !!(manifest?.randomizer?.enabled || ma
 /** doc → Map(slot → Set(key)): the Pokémon the app saw as eggs this session (see applySnapshot's `wasEgg`). */
 const hatchedKeys = new WeakMap();
 
+/**
+ * doc → Map(`<slot>:<key>` → Set(species)): what each Pokémon was read from the game as this session. A Pokémon never
+ * turns back into what it evolved from (#126) – but only a species the game itself showed for it is one it evolved
+ * from: one entered by hand (a Golbat that is a Zubat) or set before this session is corrected by the next read.
+ */
+const speciesRead = new WeakMap();
+
 /** `wasEgg`: the app saw this Pokémon as an egg – an untracked one keeps that mark in the live team (hatchedMon). */
 function liveMon(m, area, wasEgg = false) {
   // nature, ability, IVs, EVs as the reader got them (shared/monstats.mjs) – the board's Pokémon details; an egg's stay out
@@ -1608,6 +1615,17 @@ function liveMon(m, area, wasEgg = false) {
 }
 
 /**
+ * A Complete FireRed Upgrade hack – the only games that give a Pokémon a new PID for a new nature or ability (see
+ * rerolledMon): Radical Red and Unbound (the catalog's `liveNote: 'cfru'`), or another FireRed hack whose ROM holds an
+ * expanded species table (`rd.romSpecies`, server/lib/romloc.mjs – CFRU's; retail games and other engines keep the PID).
+ */
+export function cfruRun(manifest, rd = null) {
+  const hack = manifest?.game?.hackId ? hackById(manifest.game.hackId) : null;
+  if (hack) return hack.liveNote === 'cfru';
+  return /^BPR/i.test(String(manifest?.game?.code || '')) && rd?.romSpecies?.engine === 'expanded';
+}
+
+/**
  * A Pokémon whose PID the game rolled anew. Complete FireRed Upgrade hacks (Radical Red, Unbound) give a Pokémon another
  * personality value when a mint or the nature changer changes its nature or an Ability Capsule its ability – and the
  * key souldew knows it by (`g3-<PID>-<OTID>`) is the PID's: its encounter lost it (its SoulLink partner no longer
@@ -1616,10 +1634,15 @@ function liveMon(m, area, wasEgg = false) {
  * – in neither the team nor the PC as read now – and exactly one new one, never seen before, joined it, with the same
  * trainer, the same evolution line, met at the same place and level, with the same nickname – and no other Pokémon in
  * the game has all of that too (two Pokémon alike in all of it are never told apart by a guess). Clones (`~2`) and
- * Shedinja copies (`~shedinja`) are never moved. Gen 3–5, the games whose PID makes the nature and the ability.
+ * Shedinja copies (`~shedinja`) are never moved. Only in a CFRU hack (cfruRun) – no other game rolls a PID anew.
+ * "Never seen before" is this whole session (`ever`), not only the last read – the PC isn't read for every game (Radical
+ * Red, Unbound, mGBA's script), and a twin swapped in from it was never in a read – and a move is taken back once the
+ * old key is read again (`moved`): the old Pokémon is still there (a twin), or a state from before the mint was loaded.
  * doc → Map(slot → { at, party: Map(key → traits), all: Set(key) }): the last live read.
  */
 const lastRead = new WeakMap();
+/** doc → Map(slot → { ever: Set(key), moved: Map(new key → old key) }): every key a live read had this session, the moves. */
+const rekeys = new WeakMap();
 const REKEY_WINDOW = 10000;
 /** The trainer part of a key: Gen 3 `g3-<PID>-<OTID>` → OTID, Gen 4–7 `<PID>-<TID>-<SID>` → `<TID>-<SID>`. */
 const keyTrainer = (key) => {
@@ -1629,22 +1652,34 @@ const keyTrainer = (key) => {
 const traitsOf = (m) => ({ species: m.species, metLocation: m.metLocation ?? null, metLevel: m.metLevel ?? null, nickname: m.nickname ?? null, ot: keyTrainer(m.key), egg: !!m.isEgg });
 
 /** The Pokémon (`{ from, to }` keys) whose PID the game rolled anew in this live read – see lastRead – or null. */
-function rerolledMon(doc, slot, gen, snap, known, { ignored, extras, family, now = Date.now() }) {
+function rerolledMon(doc, slot, gen, snap, known, { ignored, extras, family, cfru, now = Date.now() }) {
   const memo = lastRead.get(doc) || new Map();
   lastRead.set(doc, memo);
   const was = memo.get(slot);
-  if (snap.source !== 'live') {
+  if (snap.source !== 'live' || !cfru || gen !== 3) {
     memo.delete(slot);
     return null;
   }
   const team = (snap.party || []).filter((m) => m?.key);
   const all = [...team, ...(snap.boxes || []), ...(snap.box || [])].filter((m) => m?.key);
   memo.set(slot, { at: now, party: new Map(team.map((m) => [m.key, traitsOf(m)])), all: new Set(all.map((m) => m.key)) });
-  if (gen < 3 || gen > 5 || !was || now - was.at > REKEY_WINDOW) return null;
-  const plain = (key) => typeof key === 'string' && !key.includes('~');
+  const bySlot = rekeys.get(doc) || new Map();
+  rekeys.set(doc, bySlot);
+  const session = bySlot.get(slot) || { ever: new Set(), moved: new Map() };
+  bySlot.set(slot, session);
+  const before = new Set(session.ever);
+  for (const m of all) session.ever.add(m.key);
   const here = new Set(all.map((m) => m.key));
+  // a move whose old key is read again: it wasn't that Pokémon's new PID – back to the old key (one a pass)
+  for (const [to, from] of session.moved) {
+    if (!here.has(from)) continue;
+    session.moved.delete(to);
+    if (known.has(to) || ignored[to] || extras[to]) return { from: to, to: from };
+  }
+  if (!was || now - was.at > REKEY_WINDOW) return null;
+  const plain = (key) => typeof key === 'string' && !key.includes('~');
   const gone = [...was.party].filter(([k, t]) => plain(k) && !here.has(k) && !t.egg);
-  const joined = team.filter((m) => plain(m.key) && !was.all.has(m.key) && !m.isEgg && m.species !== SHEDINJA && !known.has(m.key) && !ignored[m.key] && !extras[m.key]);
+  const joined = team.filter((m) => plain(m.key) && !before.has(m.key) && !m.isEgg && m.species !== SHEDINJA && !known.has(m.key) && !ignored[m.key] && !extras[m.key]);
   if (gone.length !== 1 || joined.length !== 1) return null;
   const [[from, t]] = gone;
   const to = joined[0];
@@ -1659,6 +1694,7 @@ function rerolledMon(doc, slot, gen, snap, known, { ignored, extras, family, now
   for (const rec of Object.values(doc.scan('draw:link:'))) {
     if (Object.values(rec?.victims || {}).some((v) => v?.x === id || v?.b === id)) return null;
   }
+  session.moved.set(to.key, from);
   return { from, to: to.key };
 }
 
@@ -1741,6 +1777,9 @@ function shedinjaApart(snap, known) {
   for (const k of lists) out[k] = snap[k].map((m) => (copy(m) ? { ...m, key: `${m.key}${SHEDINJA_TAG}` } : m));
   return out;
 }
+
+/** What `id` evolves from, all the way back: in the run's data `rd` (a randomizer's evolutions), else the official. */
+const preEvolutionsIn = (rd, id, slot) => (rd?.preEvolutions ? rd.preEvolutions(id, slot) : officialPreEvolutions(id));
 
 /** What `id` evolves from, all the way back, by the official data (RunData.preEvolutions without a run's data). */
 function officialPreEvolutions(id) {
@@ -1997,7 +2036,10 @@ function looseLinker(doc, manifest, gen, slot, prog, all, known, { rd, ignored, 
       }
       if (i < 0) return undefined;
       const [l] = loose.splice(i, 1);
-      const enc = { ...l.enc, key: m.key, ...(m.metLocation != null && l.enc.metLocation == null ? { metLocation: m.metLocation } : {}) };
+      // (the species as the game has it: "Golbat" entered by hand for the Zubat caught there is that Zubat – it never
+      // evolved back, the entry was wrong)
+      const back = l.enc.species !== m.species && preEvolutionsIn(rd, l.enc.species, slot).includes(m.species);
+      const enc = { ...l.enc, key: m.key, ...(back ? { species: m.species } : {}), ...(m.metLocation != null && l.enc.metLocation == null ? { metLocation: m.metLocation } : {}) };
       writes[`enc:${l.area}:${slot}`] = enc;
       if (ignored[m.key]) writes[`ign:${slot}:${m.key}`] = null; // (taken off by hand before – followed again)
       const k = { area: l.area, enc };
@@ -2055,7 +2097,7 @@ export function applySnapshot(doc, manifest, gen, slot, snap, { auto = true, rd 
   const deaths = [];
   const writes = {};
   // a Pokémon whose PID the game rolled anew (a mint, an Ability Capsule – Complete FireRed Upgrade): the same Pokémon
-  const rerolled = imp ? null : rerolledMon(doc, slot, gen, snap, known, { ignored, extras, family: (id) => (rd?.familyRoot ? rd.familyRoot(id, slot) : id) });
+  const rerolled = imp ? null : rerolledMon(doc, slot, gen, snap, known, { ignored, extras, family: (id) => (rd?.familyRoot ? rd.familyRoot(id, slot) : id), cfru: cfruRun(manifest, rd) });
   if (rerolled) rekeyMon(doc, slot, rerolled, known, ignored, extras, writes);
   const party = trustLevels(doc, slot, (snap.party || []).map((m) => ({ ...m, inParty: true })), known, snap.source);
   // (`box`: Gen 1's box chosen in the PC – a catch with a full team goes there, #83 –, the 3DS games' PC as read last
@@ -2131,7 +2173,13 @@ export function applySnapshot(doc, manifest, gen, slot, snap, { auto = true, rd 
   const autoDeath = auto && r.autoDeath && snap.source === 'live';
   const fellOnCatch = []; // new catches already at 0 HP: they die once their encounter is written
   const loose = looseLinker(doc, manifest, gen, slot, prog, all, known, { rd, ignored, extras, fromIntro, imp });
-  const preEvos = (id) => (rd?.preEvolutions ? rd.preEvolutions(id, slot) : officialPreEvolutions(id));
+  // what the game showed each Pokémon as this session (see speciesRead) – a step back is a stale read only from one of those
+  const readAs = speciesRead.get(doc) || new Map();
+  speciesRead.set(doc, readAs);
+  // (a randomized game whose evolutions this computer doesn't have – no log here: the official ones may be wrong there,
+  // Raichu may evolve into Pikachu – takes every species the game shows)
+  const evosUnknown = !!manifest?.randomizer?.enabled && !(rd?.hasEvolutions ? rd.hasEvolutions(slot) : false);
+  const backwards = (key, from, to) => !evosUnknown && !!readAs.get(`${slot}:${key}`)?.has(from) && preEvolutionsIn(rd, from, slot).includes(to);
 
   for (const m of all) {
     if (m.isEgg || !m.species) continue;
@@ -2155,8 +2203,9 @@ export function applySnapshot(doc, manifest, gen, slot, snap, { auto = true, rd 
       const patch = {};
       if (ignored[m.key]?.reason === UNLINKED) writes[`ign:${slot}:${m.key}`] = null; // (followed again – see setEncounter)
       // (never back into what it evolved from: a Pokémon doesn't – that is an older savestate or a stale read, and
-      // taking it made the evolution come again with the next read: #126, "Porygon evolved into Porygon2" over and over)
-      if (k.enc.species !== m.species && !preEvos(k.enc.species).includes(m.species)) {
+      // taking it made the evolution come again with the next read: #126, "Porygon evolved into Porygon2" over and over.
+      // Only from a species the game showed it as this session – one entered by hand is corrected, see `backwards`)
+      if (k.enc.species !== m.species && !backwards(m.key, k.enc.species, m.species)) {
         patch.species = m.species;
         // (an encounter a Shedinja copy had taken over before it was keyed apart goes back to its Ninjask quietly)
         if (!(k.enc.species === SHEDINJA && NINCADA_LINE.includes(m.species))) feedMsg(doc, manifest, { type: 'evolve', slot, area: k.area, msg: msg('feed.evolved', '{from} evolved into {to}', { from: { species: k.enc.species }, to: { species: m.species } }) });
@@ -2266,6 +2315,15 @@ export function applySnapshot(doc, manifest, gen, slot, snap, { auto = true, rd 
       inbox.push({ mon: m, guess, occupied: !!occupied, reason: !guess ? (hatched ? 'egg' : special ? 'special' : 'unknown') : occupied ? 'occupied' : shinyHold ? 'shiny' : dupe ? 'dupe' : 'manual',
         ...(dupe ? { dupeArea: dupe.area, ...(dupe.missed ? { dupeMissed: true } : {}) } : {}),
         where: m.metLocation !== null && m.metLocation !== undefined ? locationName(gen, m.metLocation) : '' });
+    }
+  }
+
+  if (!imp) {
+    for (const m of all) {
+      if (m.isEgg || !m.species || !m.key) continue;
+      const id = `${slot}:${m.key}`;
+      if (!readAs.has(id)) readAs.set(id, new Set());
+      readAs.get(id).add(m.species);
     }
   }
 
