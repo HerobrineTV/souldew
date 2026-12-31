@@ -215,7 +215,7 @@ export function buildState(manifest, doc, opts = {}) {
     return {
       slot, name: str(meta.name, 24) || str(manifest?.players?.[slot]?.name, 24) || slot.toUpperCase(), color: PLAYER_COLORS[slot],
       live: Number.isFinite(live?.at) && Math.abs(now - live.at) < LIVE_FRESH, updatedAt: num(live?.at),
-      badges: int(live?.badges), levelCap: live ? levelCapOf(manifest, rules, raw, int(live.badges) ?? 0, slot) : null, playTime: playTime(live?.playTime),
+      badges: int(live?.badges), levelCap: live ? levelCapOf(manifest, rules, raw, Math.max(int(live.badges) ?? 0, int(live.badgesBest) ?? 0), slot) : null, playTime: playTime(live?.playTime),
       lives: livesFor(slot),
       location: where ? {
         id: int(where.id), gen: int(where.gen), name: str(where.name, 60) || null, at: num(where.at),

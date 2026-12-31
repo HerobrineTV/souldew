@@ -16,6 +16,7 @@ import { hostSlotOf, canEditRules, SOULLINK_RULE_KEYS } from '/shared/hostrules.
 import { cleanSummary } from '/shared/monstats.mjs';
 import { clockMinutes, clockParts } from '/shared/clock.mjs';
 import { systemGeneration } from '/shared/romid.mjs';
+import { SHEDINJA, NINCADA_LINE, SHEDINJA_TAG, isShedinjaCopyKey } from '/shared/live/shedinja.mjs';
 import { modeState, deathMarks, deathStamp, modeVerdict, withBombCosts, tightCap, unlinkWrites, relinkPending, offTypeTeam, lotteryType, boxedPick, modeOn, bombBlastOf, NEW_MODES, MODE_REASONS, clampBombLives } from '/shared/modes.mjs';
 
 export { ALL_SLOTS, slotsOf, runMode, isNuzlocke, isTogether, othersOf, runSection, DEFAULT_RULES, RULE_PRESETS, NUZLOCKE_RULES, hostSlotOf, canEditRules };
@@ -1217,6 +1218,17 @@ export function markExtraDead(doc, manifest, slot, key, dead = true) {
 export const party = (doc, slot) => doc.get(`party:${slot}`, []);
 export const live = (doc, slot) => doc.get(`live:${slot}`, null);
 
+/**
+ * The badges a player's game has as far as souldew knows (`l` = live(doc, slot)): never fewer than the most it read –
+ * badges don't go down in a game, fewer is an older savestate or a stale read (#126: a German HeartGold read an older
+ * copy of its save every few seconds, and the level cap went 60 ↔ 42 with it). undefined while none were read.
+ */
+export function badgesOf(l) {
+  const b = l?.badges;
+  const best = Number.isInteger(l?.badgesBest) ? l.badgesBest : 0;
+  return Number.isInteger(b) ? Math.max(b, best) : best || b;
+}
+
 export function counts(doc, manifest) {
   const c = { linked: 0, dead: 0, failed: 0, waiting: 0 };
   const slots = slotsOf(manifest);
@@ -1273,7 +1285,7 @@ function baseLevelCap(doc, manifest, slot) {
   const l = live(doc, slot);
   // (HeartGold/SoulSilver: the badges as last read, 0 before – a boss marked beaten on the board counts as beaten;
   // Gen 7: the trials passed; the caps read from the game need badges read from the game itself)
-  const r = baseCap({ manifest, badges: profile.curated ? l?.badges ?? 0 : l?.badges, badgesRead: !!l?.badgesRead, trials: l?.trials,
+  const r = baseCap({ manifest, badges: profile.curated ? badgesOf(l) ?? 0 : badgesOf(l), badgesRead: !!l?.badgesRead, trials: l?.trials,
     romcaps: doc.get(`romcaps:${slot}`, null), defeated: profile.curated ? doc.scan('boss:') : {} });
   if (!r.boss) return r;
   if (profile.curated) return { ...r, boss: { ...r.boss, name: BOSS_NAMES()[r.boss.key] || r.boss.name } };
@@ -1460,7 +1472,9 @@ function nuzlockeChecks(doc, manifest, r, capLevel) {
       && !hatchedMon(gen, m) && !(gen >= 4 && m.met >= 2000)) {
       const area = areaForCatch(doc, manifest, gen, m.met, { create: false });
       const e = area && encounter(doc, area, slot);
-      if (e && e.key !== m.key) out.push({ level: 'warn', area, text: t('check.spentArea', '{area}: {name} is a second catch there – the area was already used.', { area: an(area), name }) });
+      // (a Shedinja copied from the area's Nincada keeps its place and level: no second catch – shared/live/shedinja.mjs)
+      const shed = m.species === SHEDINJA && (isShedinjaCopyKey(m.key) || NINCADA_LINE.includes(e?.species));
+      if (e && e.key !== m.key && !shed) out.push({ level: 'warn', area, text: t('check.spentArea', '{area}: {name} is a second catch there – the area was already used.', { area: an(area), name }) });
     }
     if (r.nicknames && m.area && isDefaultName(m.species, m.nick)) {
       out.push({ level: 'info', area: m.area, text: t('check.nickname', '{name} has no nickname yet.', { name }) });
@@ -1578,6 +1592,92 @@ function liveMon(m, area, wasEgg = false) {
   };
 }
 
+/**
+ * A Pokémon whose PID the game rolled anew. Complete FireRed Upgrade hacks (Radical Red, Unbound) give a Pokémon another
+ * personality value when a mint or the nature changer changes its nature or an Ability Capsule its ability – and the
+ * key souldew knows it by (`g3-<PID>-<OTID>`) is the PID's: its encounter lost it (its SoulLink partner no longer
+ * followed it, its death was never seen) and it turned up as a new Pokémon. Taken as the same Pokémon only when nothing
+ * else can be: from one live read to the next (at most REKEY_WINDOW apart) exactly one Pokémon left the team for good
+ * – in neither the team nor the PC as read now – and exactly one new one, never seen before, joined it, with the same
+ * trainer, the same evolution line, met at the same place and level, with the same nickname – and no other Pokémon in
+ * the game has all of that too (two Pokémon alike in all of it are never told apart by a guess). Clones (`~2`) and
+ * Shedinja copies (`~shedinja`) are never moved. Gen 3–5, the games whose PID makes the nature and the ability.
+ * doc → Map(slot → { at, party: Map(key → traits), all: Set(key) }): the last live read.
+ */
+const lastRead = new WeakMap();
+const REKEY_WINDOW = 10000;
+/** The trainer part of a key: Gen 3 `g3-<PID>-<OTID>` → OTID, Gen 4–7 `<PID>-<TID>-<SID>` → `<TID>-<SID>`. */
+const keyTrainer = (key) => {
+  const p = String(key).split('-');
+  return p[0] === 'g3' ? p[2] : p.slice(1).join('-');
+};
+const traitsOf = (m) => ({ species: m.species, metLocation: m.metLocation ?? null, metLevel: m.metLevel ?? null, nickname: m.nickname ?? null, ot: keyTrainer(m.key), egg: !!m.isEgg });
+
+/** The Pokémon (`{ from, to }` keys) whose PID the game rolled anew in this live read – see lastRead – or null. */
+function rerolledMon(doc, slot, gen, snap, known, { ignored, extras, family, now = Date.now() }) {
+  const memo = lastRead.get(doc) || new Map();
+  lastRead.set(doc, memo);
+  const was = memo.get(slot);
+  if (snap.source !== 'live') {
+    memo.delete(slot);
+    return null;
+  }
+  const team = (snap.party || []).filter((m) => m?.key);
+  const all = [...team, ...(snap.boxes || []), ...(snap.box || [])].filter((m) => m?.key);
+  memo.set(slot, { at: now, party: new Map(team.map((m) => [m.key, traitsOf(m)])), all: new Set(all.map((m) => m.key)) });
+  if (gen < 3 || gen > 5 || !was || now - was.at > REKEY_WINDOW) return null;
+  const plain = (key) => typeof key === 'string' && !key.includes('~');
+  const here = new Set(all.map((m) => m.key));
+  const gone = [...was.party].filter(([k, t]) => plain(k) && !here.has(k) && !t.egg);
+  const joined = team.filter((m) => plain(m.key) && !was.all.has(m.key) && !m.isEgg && m.species !== SHEDINJA && !known.has(m.key) && !ignored[m.key] && !extras[m.key]);
+  if (gone.length !== 1 || joined.length !== 1) return null;
+  const [[from, t]] = gone;
+  const to = joined[0];
+  // (only a Pokémon the run follows: an encounter's, a bonus one, one set aside)
+  if (!known.has(from) && !ignored[from] && !extras[from]) return null;
+  const alike = (a, b) => a.ot === b.ot && a.metLocation !== null && a.metLocation === b.metLocation && a.metLevel === b.metLevel
+    && (a.nickname || '') === (b.nickname || '') && (a.species === b.species || family(a.species) === family(b.species));
+  if (!alike(t, traitsOf(to))) return null;
+  if (all.some((x) => x !== to && !x.isEgg && alike(t, traitsOf(x)))) return null;
+  // (a Random link draw that moved this encounter knows it by its key – it would put the old one back: left alone)
+  const id = `k:${from}`;
+  for (const rec of Object.values(doc.scan('draw:link:'))) {
+    if (Object.values(rec?.victims || {}).some((v) => v?.x === id || v?.b === id)) return null;
+  }
+  return { from, to: to.key };
+}
+
+/** Move what the run keeps under `slot`'s Pokémon `from` to its new key `to` (rerolledMon) – into `writes` and the pass's maps. */
+function rekeyMon(doc, slot, { from, to }, known, ignored, extras, writes) {
+  const k = known.get(from);
+  if (k) {
+    const enc = { ...k.enc, key: to };
+    writes[`enc:${k.area}:${slot}`] = enc;
+    known.delete(from);
+    known.set(to, { area: k.area, enc });
+  }
+  if (ignored[from]) {
+    writes[`ign:${slot}:${to}`] = ignored[from];
+    writes[`ign:${slot}:${from}`] = null;
+    ignored[to] = ignored[from];
+    delete ignored[from];
+  }
+  if (extras[from] && !extras[from].dead) {
+    writes[`extra:${slot}:${to}`] = extras[from];
+    writes[`extra:${slot}:${from}`] = null;
+    extras[to] = extras[from];
+    delete extras[from];
+  }
+  // a death recorded while the play view holds it, the Pokémon that were down when the rules started
+  for (const [area, h] of Object.entries(doc.scan(`${HELD_PREFIX}${slot}:`))) if (h?.key === from) writes[`${HELD_PREFIX}${slot}:${area}`] = { ...h, key: to };
+  const balls = doc.get(`balls:${slot}`, null);
+  if (Array.isArray(balls?.down) && balls.down.includes(from)) writes[`balls:${slot}`] = { ...balls, down: balls.down.map((x) => (x === from ? to : x)) };
+  const eggs = hatchedKeys.get(doc)?.get(slot);
+  if (eggs?.has(from)) eggs.add(to);
+  levelJumps.get(doc)?.delete(`${slot}:${from}`);
+  missingSince.get(doc)?.delete(`${slot}:${from}`);
+}
+
 /** doc → Map(`${slot}:${key}` → a level jump seen once, waiting for the next snapshot to confirm it). */
 const levelJumps = new WeakMap();
 const LEVEL_JUMP = 5;
@@ -1607,6 +1707,37 @@ function trustLevels(doc, slot, party, known, source) {
     jumps.set(id, lv);
     return { ...m, level: before };
   });
+}
+
+/**
+ * A snapshot with every Shedinja copy keyed apart (shared/live/shedinja.mjs) – the live readers do it for the team, this
+ * covers what they can't: the 3DS games' PC, a HeartGold/SoulSilver save file, a Shedinja whose Ninjask isn't in what was
+ * read (in the PC, released) while its key is a Nincada's or a Ninjask's encounter (`known`: key → { area, enc }).
+ */
+function shedinjaApart(snap, known) {
+  const lists = ['party', 'boxes', 'box'].filter((k) => Array.isArray(snap?.[k]));
+  const all = lists.flatMap((k) => snap[k]);
+  const plain = (m) => m?.species === SHEDINJA && !m.isEgg && typeof m.key === 'string' && !isShedinjaCopyKey(m.key);
+  if (!all.some(plain)) return snap;
+  const others = new Set(all.filter((m) => m?.key && m.species !== SHEDINJA).map((m) => m.key));
+  const copy = (m) => plain(m) && (others.has(m.key) || NINCADA_LINE.includes(known.get(m.key)?.enc?.species));
+  if (!all.some(copy)) return snap;
+  const out = { ...snap };
+  for (const k of lists) out[k] = snap[k].map((m) => (copy(m) ? { ...m, key: `${m.key}${SHEDINJA_TAG}` } : m));
+  return out;
+}
+
+/** What `id` evolves from, all the way back, by the official data (RunData.preEvolutions without a run's data). */
+function officialPreEvolutions(id) {
+  const from = pokeapi()?.evolvesFrom;
+  const out = [];
+  for (let cur = id; from;) {
+    const prev = from[cur];
+    if (!prev || prev === id || out.includes(prev)) break;
+    out.push(prev);
+    cur = prev;
+  }
+  return out;
 }
 
 /** Every Pokémon of a live party (eggs aside) is down. */
@@ -1798,7 +1929,8 @@ function looseLinker(doc, manifest, gen, slot, prog, all, known, { rd, ignored, 
   const sameLine = (a, b) => a === b || family(a) === family(b);
   // (a Pokémon taken off its encounter by hand – UNLINKED – may be the one entered by hand for it elsewhere)
   const setAside = (k) => !!ignored[k] && ignored[k].reason !== UNLINKED;
-  const untracked = all.filter((m) => m?.key && m.species && !m.isEgg && !known.has(m.key) && !setAside(m.key) && !extras[m.key] && !fromIntro.has(m.key));
+  // (a Shedinja copy is never a hand entry's Pokémon: Nincada's entry is the Ninjask's – shared/live/shedinja.mjs)
+  const untracked = all.filter((m) => m?.key && m.species && !m.isEgg && !known.has(m.key) && !setAside(m.key) && !extras[m.key] && !fromIntro.has(m.key) && !isShedinjaCopyKey(m.key));
   const norm = (x) => String(x || '').normalize('NFC').trim().toUpperCase();
   // the nickname entered, when it is one (not empty, not the species' own name in any language)
   const nickOf = (l) => (norm(l.enc.nickname) && !isDefaultName(l.enc.species, l.enc.nickname) ? norm(l.enc.nickname) : '');
@@ -1893,6 +2025,8 @@ export function applySnapshot(doc, manifest, gen, slot, snap, { auto = true, rd 
     const e = encounter(doc, a.key, slot);
     if (e?.key) known.set(e.key, { area: a.key, enc: e });
   }
+  // a Shedinja copied from a Ninjask is a Pokémon of its own – keyed apart also where the reader couldn't
+  snap = shedinjaApart(snap, known);
   const ignored = doc.scan(`ign:${slot}:`);
   const extras = doc.scan(`extra:${slot}:`);
   // the Pokémon of the intro save this player's game started from (server/lib/introsave.mjs – normally none, it's a
@@ -1905,6 +2039,9 @@ export function applySnapshot(doc, manifest, gen, slot, snap, { auto = true, rd 
   const newCatches = [];
   const deaths = [];
   const writes = {};
+  // a Pokémon whose PID the game rolled anew (a mint, an Ability Capsule – Complete FireRed Upgrade): the same Pokémon
+  const rerolled = imp ? null : rerolledMon(doc, slot, gen, snap, known, { ignored, extras, family: (id) => (rd?.familyRoot ? rd.familyRoot(id, slot) : id) });
+  if (rerolled) rekeyMon(doc, slot, rerolled, known, ignored, extras, writes);
   const party = trustLevels(doc, slot, (snap.party || []).map((m) => ({ ...m, inParty: true })), known, snap.source);
   // (`box`: Gen 1's box chosen in the PC – a catch with a full team goes there, #83 –, the 3DS games' PC as read last
   // (#89, shared/live/gen67.mjs readCtrPc); not the PC as it is now, so nothing in it says a Pokémon is gone)
@@ -1979,6 +2116,7 @@ export function applySnapshot(doc, manifest, gen, slot, snap, { auto = true, rd 
   const autoDeath = auto && r.autoDeath && snap.source === 'live';
   const fellOnCatch = []; // new catches already at 0 HP: they die once their encounter is written
   const loose = looseLinker(doc, manifest, gen, slot, prog, all, known, { rd, ignored, extras, fromIntro, imp });
+  const preEvos = (id) => (rd?.preEvolutions ? rd.preEvolutions(id, slot) : officialPreEvolutions(id));
 
   for (const m of all) {
     if (m.isEgg || !m.species) continue;
@@ -2001,9 +2139,12 @@ export function applySnapshot(doc, manifest, gen, slot, snap, { auto = true, rd 
     if (k) {
       const patch = {};
       if (ignored[m.key]?.reason === UNLINKED) writes[`ign:${slot}:${m.key}`] = null; // (followed again – see setEncounter)
-      if (k.enc.species !== m.species) {
+      // (never back into what it evolved from: a Pokémon doesn't – that is an older savestate or a stale read, and
+      // taking it made the evolution come again with the next read: #126, "Porygon evolved into Porygon2" over and over)
+      if (k.enc.species !== m.species && !preEvos(k.enc.species).includes(m.species)) {
         patch.species = m.species;
-        feedMsg(doc, manifest, { type: 'evolve', slot, area: k.area, msg: msg('feed.evolved', '{from} evolved into {to}', { from: { species: k.enc.species }, to: { species: m.species } }) });
+        // (an encounter a Shedinja copy had taken over before it was keyed apart goes back to its Ninjask quietly)
+        if (!(k.enc.species === SHEDINJA && NINCADA_LINE.includes(m.species))) feedMsg(doc, manifest, { type: 'evolve', slot, area: k.area, msg: msg('feed.evolved', '{from} evolved into {to}', { from: { species: k.enc.species }, to: { species: m.species } }) });
       }
       if (m.level && m.level !== k.enc.level) patch.level = m.level;
       if (m.nickname && m.nickname !== k.enc.nickname) patch.nickname = m.nickname;
@@ -2034,6 +2175,12 @@ export function applySnapshot(doc, manifest, gen, slot, snap, { auto = true, rd 
     if (extras[m.key] || (ignored[m.key] && ignored[m.key].reason !== UNLINKED)) continue;
     if (fromIntro.has(m.key) || imp) {
       writes[`ign:${slot}:${m.key}`] = { species: m.species, nickname: m.nickname || null, level: m.level || null, shiny: !!m.shiny, reason: imp ? 'imported' : 'intro', at: Date.now() };
+      continue;
+    }
+    // A Shedinja copied from a Ninjask (shared/live/shedinja.mjs) carries Nincada's place and level: no catch there, no
+    // encounter of its own by itself – it waits in "From your game" like a gift (the player files it, or ignores it)
+    if (isShedinjaCopyKey(m.key)) {
+      inbox.push({ mon: m, guess: null, occupied: false, reason: 'special', where: m.metLocation != null ? locationName(gen, m.metLocation) : '' });
       continue;
     }
     // Gen 4 writes a caught Pokémon into the party first and its met data (place, level) a moment later –
@@ -2168,7 +2315,8 @@ export function applySnapshot(doc, manifest, gen, slot, snap, { auto = true, rd 
     badges,
     // (the game said how many badges – a reader without them leaves the count at the last known or 0)
     ...(snap.badges !== undefined || prevLive?.badgesRead ? { badgesRead: true } : {}),
-    ...(Math.max(best, badges) > badges ? { badgesBest: best } : {}),
+    // (an imported save is where the player stands from now on – the most badges seen before it don't count)
+    ...(!imp && Math.max(best, badges) > badges ? { badgesBest: best } : {}),
     // Sun/Moon, Ultra Sun/Ultra Moon: the trials passed (their Z-Crystals in the bag) – the level cap goes by them
     ...(Number.isInteger(snap.trials) ? { trials: snap.trials } : Number.isInteger(prevLive?.trials) ? { trials: prevLive.trials } : {}),
     playTime: snap.playTime || prevLive?.playTime || null,
