@@ -2,6 +2,35 @@
 
 `npm run release` takes the release notes from the section of the version being released.
 
+## 3.3.4
+
+- **HeartGold/SoulSilver: no more jumping team and level cap** (#126): in some games (seen in German HeartGold) souldew
+  now and then read an old copy of your save data from the game's memory – the team, the levels and the level cap
+  jumped back and forth (60 ↔ 42), and an evolution was announced again and again. souldew now stays with the real
+  team, the level cap never goes back down with your badges, and nothing "evolves" back into its earlier form.
+- **Radical Red and Unbound: a mint or an Ability Capsule keeps the link:** changing a Pokémon's nature or ability
+  gives it new internal data in these hacks, and souldew lost track of it – its link stopped following it and its death
+  went unnoticed. souldew now recognises it as the same Pokémon (same trainer, line, place and level it was met at, and
+  nickname) and carries the link, its deaths and its notes over.
+- **Shedinja:** when Nincada evolves, the Shedinja that joins your team is a near-copy of it, and souldew took the pair
+  for a reading error – the team could vanish from the board (Gen 4/5), or Shedinja took over Nincada's encounter.
+  Ninjask now keeps the encounter, and Shedinja waits under "From your game" like any other special Pokémon.
+- **Gen 5: "Got away" picks the place you're at:** in Black/White and Black 2/White 2 the place from the sign is now
+  chosen for a missed encounter, and a typed name that matches an area joins that area instead of making a new one –
+  so it lines up with your partner's.
+- **Templates without the Community** (#125): "My templates" stopped loading once you were signed in but hadn't set up
+  the Community. They load again, and if something does need the Community, souldew says so.
+- **A ROM hack on the wrong copy of the game:** the message now says which game and which copy (CRC32) the patch was
+  made for and what your file is – without a red "Network Error" under it.
+- **The window no longer stays blank:** if souldew's window stops unexpectedly mid-game, it reloads by itself and
+  remembers why, for "Save diagnostics".
+- **Dropping files into the Library:** a drop with no file in it (from a zip window or Discord) now says what to do,
+  and dropping a folder adds the games in it.
+- **3DS:** if the picture stays black with Vulkan and the renderer is on "Automatic", souldew restarts the game in the
+  more compatible Vulkan mode and remembers that for your graphics card. If you chose "Software" yourself and the game
+  is slow, souldew points you to "Automatic". A crash of the 3DS player now names its reason.
+- **No false "can't read the save file":** the message only appears once souldew has read a save of the run before.
+
 ## 3.3.3
 
 - **Snow and a Christmas theme:** until 6 January, snow falls gently over souldew – never while a game is running,
