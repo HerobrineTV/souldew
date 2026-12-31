@@ -2809,6 +2809,8 @@
   "lib.details": "Details",
   "lib.difficulty": "Difficulty",
   "lib.drop": "Drop ROMs, zips or patches here",
+  "lib.dropEmpty": "No file in this drop",
+  "lib.dropEmptyText": "From a zip, unpack it first; from Discord or a browser, save the file first. Then drop it here.",
   "lib.exportHint": "Saves a copy of your own files – the originals stay in your library.",
   "lib.exportPatch": "Save patch",
   "lib.exportPatched": "Save patched game",

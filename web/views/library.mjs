@@ -13,6 +13,7 @@ import { FirstSteps } from './firststeps.mjs';
 import { HandheldTile } from './handheldtile.mjs';
 import { IS_MAC, IS_WIN, shortPath } from '../lib/platform.mjs';
 import { addedToLibrary, addedMessage, unpackToast } from '../lib/libadded.mjs';
+import { takeDrop, emptyDrop, folderFiles, ADD_EXTS } from '../lib/dropfiles.mjs';
 import { patchTitle } from '/shared/patchname.mjs';
 import { updateVersionLabel } from '../lib/ctrupdate.mjs';
 import { ImportSaveButton } from './saveimport.mjs';
@@ -156,7 +157,7 @@ export async function addGamesFlow({ reloadLibrary, folder = false, toast } = {}
       const input = document.createElement('input');
       input.type = 'file';
       input.multiple = true;
-      input.accept = '.gb,.gbc,.sgb,.gba,.nds,.3ds,.cci,.cxi,.cia,.3dsx,.zcci,.zcxi,.z3dsx,.zip,.xdelta,.vcdiff,.bps,.ups,.ips';
+      input.accept = ADD_EXTS.map((x) => `.${x}`).join(',');
       const files = await new Promise((resolve) => {
         input.onchange = () => resolve([...input.files]);
         input.addEventListener('cancel', () => resolve([]));
@@ -312,10 +313,19 @@ export function DropZone({ onAdded }) {
     onDrop=${async (e) => {
       e.preventDefault();
       setOver(false);
+      // (read now: the drop's data is gone after the first await)
+      const drop = takeDrop(e.dataTransfer);
+      // no file in it: a drag out of a zip window, from Discord or a browser – say what helps, not "Nothing added"
+      if (emptyDrop(drop)) {
+        toast?.({ kind: 'warn', title: t('lib.dropEmpty', 'No file in this drop'),
+          text: t('lib.dropEmptyText', 'From a zip, unpack it first; from Discord or a browser, save the file first. Then drop it here.') });
+        return;
+      }
       setBusy(true);
       try {
         const before = await libraryNow();
-        const { failures, added } = await uploadFiles([...e.dataTransfer.files]);
+        // a dropped folder: the game and patch files in it
+        const { failures, added } = await uploadFiles([...drop.files, ...await folderFiles(drop.folders)]);
         const after = await onAdded?.();
         tellAdded({ toast, failures, before, after, added, reloadLibrary: onAdded });
       } catch (err) {

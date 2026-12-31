@@ -5969,5 +5969,7 @@
   "app.windowLoopTitle": "La finestra di souldew continua a bloccarsi",
   "app.windowLoopText": "Si è fermata più volte in un minuto. Le tue run e i tuoi salvataggi sono al sicuro. Riprova – se continua a succedere, chiudi souldew, riavvialo e inviaci «Salva diagnostica» (Impostazioni › Info).",
   "app.windowReloadedTitle": "La finestra è stata ricaricata",
-  "app.windowReloadedText": "La finestra di souldew si è fermata all’improvviso. Quello che hai fatto dall’ultimo salvataggio potrebbe essere perso. Se succede di nuovo, inviaci «Salva diagnostica»."
+  "app.windowReloadedText": "La finestra di souldew si è fermata all’improvviso. Quello che hai fatto dall’ultimo salvataggio potrebbe essere perso. Se succede di nuovo, inviaci «Salva diagnostica».",
+  "lib.dropEmpty": "Nessun file in quello che hai trascinato",
+  "lib.dropEmptyText": "Da uno zip, estrailo prima; da Discord o dal browser, salva prima il file. Poi trascinalo qui."
 }

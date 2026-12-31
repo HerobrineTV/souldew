@@ -5969,5 +5969,7 @@
   "app.windowLoopTitle": "Das Fenster von souldew stürzt immer wieder ab",
   "app.windowLoopText": "Es ist innerhalb einer Minute mehrmals stehen geblieben. Deine Runs und Spielstände sind sicher. Versuch es noch einmal – passiert es weiter, beende souldew, starte es neu und schick uns „Diagnose speichern“ (Einstellungen › Info).",
   "app.windowReloadedTitle": "Das Fenster wurde neu geladen",
-  "app.windowReloadedText": "Das Fenster von souldew ist unerwartet stehen geblieben. Was seit deinem letzten Speichern passiert ist, kann verloren sein. Passiert es wieder, schick uns bitte „Diagnose speichern“."
+  "app.windowReloadedText": "Das Fenster von souldew ist unerwartet stehen geblieben. Was seit deinem letzten Speichern passiert ist, kann verloren sein. Passiert es wieder, schick uns bitte „Diagnose speichern“.",
+  "lib.dropEmpty": "Keine Datei angekommen",
+  "lib.dropEmptyText": "Aus einem Zip: erst entpacken. Aus Discord oder dem Browser: die Datei erst speichern. Dann hier ablegen."
 }

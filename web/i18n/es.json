@@ -5969,5 +5969,7 @@
   "app.windowLoopTitle": "La ventana de souldew se cierra una y otra vez",
   "app.windowLoopText": "Se ha detenido varias veces en un minuto. Tus runs y partidas guardadas están a salvo. Vuelve a intentarlo; si sigue pasando, cierra souldew, ábrelo de nuevo y envíanos «Guardar diagnóstico» (Ajustes › Acerca de).",
   "app.windowReloadedTitle": "La ventana se ha recargado",
-  "app.windowReloadedText": "La ventana de souldew se detuvo de forma inesperada. Puede que se haya perdido lo que hiciste desde tu último guardado. Si vuelve a pasar, envíanos «Guardar diagnóstico»."
+  "app.windowReloadedText": "La ventana de souldew se detuvo de forma inesperada. Puede que se haya perdido lo que hiciste desde tu último guardado. Si vuelve a pasar, envíanos «Guardar diagnóstico».",
+  "lib.dropEmpty": "No ha llegado ningún archivo",
+  "lib.dropEmptyText": "Si viene de un zip, descomprímelo primero; si viene de Discord o del navegador, guarda antes el archivo. Luego suéltalo aquí."
 }
