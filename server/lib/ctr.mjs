@@ -526,10 +526,13 @@ export class CtrSessions {
     const black = !!s.noPicture;
     s.noPicture = false;
     const from = s.renderer;
-    this.ended(s, s.exit, next);
+    // (black: souldew ended that host on purpose – no crash for the diagnostics and the players' log; and it may be the
+    // game file, not the card: remembered only once `next` shows a picture – pictureShown)
+    if (!black) this.ended(s, s.exit, next);
     s.heldErrors = [];
     s.fellBack.push(from);
-    this.onRendererFailed?.({ gpu: s.gpu || null, from, to: next });
+    s.unconfirmed = black ? { gpu: s.gpu || null, from, to: next } : null;
+    if (!black) this.onRendererFailed?.({ gpu: s.gpu || null, from, to: next });
     s.log.push(black ? `[souldew] the 3DS host showed only black pictures with the renderer "${from}" – starting it again with "${next}"\n`
       : `[souldew] the 3DS host ended in its first seconds with the renderer "${from}" – starting it again with "${next}"\n`);
     s.renderer = next;
@@ -543,8 +546,9 @@ export class CtrSessions {
 
   /**
    * 3DS, renderer "auto" on Vulkan: the game runs but the page has seen nothing but black pictures from it
-   * (lib/ctrplayer.mjs watchBlack) – a driver that can't draw with it. The same step down as after a crash (relaunch:
-   * the next host runs with "compat", remembered for this card by onRendererFailed). False: not auto, not Vulkan, ended.
+   * (lib/ctrplayer.mjs watchBlack) – maybe a driver that can't draw with it. The same step down as after a crash
+   * (relaunch: the next host runs with "compat"), remembered for this card only once compat shows a picture
+   * (pictureShown). False: not auto, not Vulkan, ended.
    */
   stepDown(id) {
     const s = this.get(id);
@@ -556,6 +560,20 @@ export class CtrSessions {
       s.noPicture = false;
       return false;
     }
+    return true;
+  }
+
+  /**
+   * The page sees a picture from the renderer the session stepped down to after only black (stepDown): it was the
+   * driver – onRendererFailed remembers the step for this card. False: no such step waits (a crash's is remembered at once).
+   */
+  pictureShown(id) {
+    const s = this.get(id);
+    const u = s.unconfirmed;
+    if (!u || s.renderer !== u.to || s.exit) return false;
+    s.unconfirmed = null;
+    s.log.push(`[souldew] the 3DS host shows the game with the renderer "${u.to}" – remembered for this graphics card\n`);
+    this.onRendererFailed?.({ ...u, gpu: s.gpu || u.gpu });
     return true;
   }
 

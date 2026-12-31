@@ -260,18 +260,22 @@ function onVideo(p) {
 // host runs, pictures come – all black. Once a second a few hundred pixels are looked at; after BLACK_MS of running
 // game without a single lit picture the play view hears it once (it says so and records it for "Save diagnostics").
 // Renderer "auto" on Vulkan: after BLACK_STEP_MS of only black the server first starts the game again with the next
-// safer renderer, as after a crash in the first seconds (server/lib/ctr.mjs stepDown – remembered for this card).
+// safer renderer, as after a crash in the first seconds (server/lib/ctr.mjs stepDown). That is told, and remembered for
+// this card, only once the safer renderer shows a picture (confirmRenderer) – black there too is no driver problem (a
+// cut-off game file): nothing is remembered, and the black notice comes as before, the black seconds counted on.
 const BLACK_MS = 45000;
 const BLACK_STEP_MS = 20000;
-const black = { lit: false, ms: 0, last: 0, told: false, stepping: false };
+const black = { lit: false, ms: 0, last: 0, told: false, stepping: false, confirm: null };
 function watchBlack(px, w, h) {
-  if (black.lit || black.told || black.stepping) return;
+  // (st.steppedForBlack: the old host's last pictures, until the new one has loaded)
+  if (black.lit || black.told || black.stepping || st.steppedForBlack) return;
   const now = performance.now();
   if (now - black.last < 1000) return;
   const dt = black.last ? Math.min(now - black.last, 2000) : 0;
   black.last = now;
   if (!blackPicture(px, w, h)) {
     black.lit = true;
+    if (black.confirm) confirmRenderer();
     return;
   }
   if (st.paused) return;
@@ -283,19 +287,30 @@ function watchBlack(px, w, h) {
   post({ type: 'emu-black', seconds: Math.round(black.ms / 1000), renderer: st.renderer, title: st.title, frames: st.hostFrame || st.frames, liveMemory: st.liveMemory });
 }
 
-/** Only black from Vulkan: ask for the next renderer (the new host's "loaded" says which – emu-renderer, why: black). */
+/** Only black from Vulkan: ask for the next renderer (the new host's "loaded" says which – told by confirmRenderer). */
 async function stepDownBlack() {
   black.stepping = true;
+  // (set before the answer: the new host's "loaded" may come first)
+  st.steppedForBlack = true;
   st.log.push(`black picture for ${Math.round(black.ms / 1000)} s with Vulkan – asking for the next renderer`);
   const r = await fetch('/api/ctr/stepdown', { method: 'POST', headers: { 'content-type': 'application/json', 'x-soullink': '1' }, body: JSON.stringify({ id: st.id }) })
     .then((x) => x.json()).catch(() => null);
-  if (r?.ok) {
-    st.steppedForBlack = true;
-    Object.assign(black, { lit: false, ms: 0, last: 0, told: false });
-  }
+  // (the black seconds go on counting: a game black with the safer renderer too hears the notice no later than with
+  // Vulkan alone, but for the restart)
+  if (r?.ok) Object.assign(black, { lit: false, last: 0, told: false });
+  else st.steppedForBlack = false;
   // (refused – the setting changed, the game ended: watched on for the black notice)
   st.auto = st.auto && !!r?.ok;
   black.stepping = false;
+}
+
+/** The safer renderer shows the game after only black from Vulkan: the play view says so, the server remembers it. */
+function confirmRenderer() {
+  const { from, to } = black.confirm;
+  black.confirm = null;
+  st.log.push(`a picture with ${to} after only black with ${from}`);
+  post({ type: 'emu-renderer', from, to, why: 'black' });
+  fetch('/api/ctr/picture', { method: 'POST', headers: { 'content-type': 'application/json', 'x-soullink': '1' }, body: JSON.stringify({ id: st.id }) }).catch(() => {});
 }
 
 // the picture as big as the frame allows, its proportions kept (the page decides the frame's size): pixels blown up by a
@@ -643,7 +658,12 @@ function onEvent(p) {
     // a second "loaded" with another renderer: the server started the host again with a safer one (renderer "auto",
     // server/lib/ctrrenderer.mjs) – the play view says so
     if (e.renderer && st.renderer && e.renderer !== st.renderer) {
-      post({ type: 'emu-renderer', from: st.renderer, to: e.renderer, ...(st.steppedForBlack ? { why: 'black' } : {}) });
+      // (after only black from Vulkan: told once this one shows a picture – watchBlack, confirmRenderer)
+      if (st.steppedForBlack) black.confirm = { from: st.renderer, to: e.renderer };
+      else {
+        black.confirm = null; // (one that crashed meanwhile: the step after it is the one told)
+        post({ type: 'emu-renderer', from: st.renderer, to: e.renderer });
+      }
       st.steppedForBlack = false;
       st.scale = 1; // (the safer renderer always starts at 1×: server/lib/ctr.mjs)
     }
