@@ -8,7 +8,7 @@ import { t, ago } from '../lib/i18n.mjs';
 import { api } from '../lib/api.mjs';
 import { serverErrorText } from '../lib/errors.mjs';
 import { gameById, gameTitle, speciesName, hackById, itemName, moveName, pokeapi } from '../lib/data.mjs';
-import { players as getPlayers, live, othersOf, runMode, runSection, runStateId, isTogether, togetherGames, missedQuestion, openAreas, markMissed, locationChoices, areaForCatch, genOfRun, profileOf, rules as getRules, logCheat, logWagerPaid, slotsOf, levelCap, pairState, areaName, dupeOf, areaForPlace, encounter, beforeBalls } from '../lib/run.mjs';
+import { players as getPlayers, live, othersOf, runMode, runSection, runStateId, isTogether, togetherGames, missedQuestion, openAreas, markMissed, locationChoices, areaByName, areaForCatch, genOfRun, profileOf, rules as getRules, logCheat, logWagerPaid, slotsOf, levelCap, pairState, areaName, dupeOf, areaForPlace, encounter, beforeBalls } from '../lib/run.mjs';
 import { findEntry, readLiveParty, readLiveBattle, playerBattle, withBattleHp, confirmFaints, inBattleFlag, LiveTables, expandedEntry, battleEndUnsure, gameLang } from '/shared/live/parse.mjs';
 import { systemGeneration } from '/shared/romid.mjs';
 import { ctrInstallOnly } from '/shared/ctr.mjs';
@@ -2579,10 +2579,15 @@ function MissedPrompt({ missed, here, onDone, onCaught, onManual }) {
   const gen = genOfRun(manifest, runData);
   const areas = doc && manifest ? openAreas(doc, manifest, me).filter((a) => a.key !== 'starter') : [];
   const known = new Set(doc ? Object.keys(doc.scan('area:')) : []);
-  const places = manifest ? locationChoices(manifest, gen).filter((l) => !known.has(`m${gen}-${l.id}`)) : []; // table order = roughly the order you travel
+  const table = manifest ? locationChoices(manifest, gen).filter((l) => !known.has(`m${gen}-${l.id}`)) : []; // table order = roughly the order you travel
   const own = !profileOf(manifest).curated;
   // where the place sign says the player is, when that's still open – otherwise the first open area
   const hereKey = here ? areaOfHere(doc, manifest, gen, here) : null;
+  // a place the sign names that is no area yet and isn't in a table (Gen 5 has none): offered first, under the sign's
+  // name – it becomes the area a partner's catch there files under too
+  const herePlace = hereKey && Number.isInteger(here.id) && here.name && !doc.get(`area:${hereKey}`, null) && !table.some((l) => l.id === here.id)
+    ? { id: here.id, name: here.name } : null;
+  const places = herePlace ? [herePlace, ...table] : table;
   const atHere = hereKey && areas.some((a) => a.key === hereKey) ? hereKey : here && places.some((l) => l.id === here.id) ? `loc:${here.id}` : null;
   const [area, setArea] = useState(atHere || areas[0]?.key || (places[0] ? `loc:${places[0].id}` : own ? 'new' : ''));
   const [name, setName] = useState('');
@@ -2590,12 +2595,15 @@ function MissedPrompt({ missed, here, onDone, onCaught, onManual }) {
   if (!areas.length && !places.length && !own) return null;
   // the area chosen → [its key, made just now] (a place of the game and a name of your own become an area)
   const areaKey = () => {
-    if (area.startsWith('loc:')) {
-      const had = !!doc.get(`area:${areaForCatch(doc, manifest, gen, +area.slice(4), { create: false })}`, null);
-      const key = areaForCatch(doc, manifest, gen, +area.slice(4));
+    // a typed name that is an open area's or a place's name: that one – not an area of its own a partner's never links to
+    const pick = area === 'new' ? areaByName(name, areas, places) || 'new' : area;
+    if (herePlace && pick === `loc:${herePlace.id}`) return [areaForPlace(doc, manifest, gen, here, { create: true }), true];
+    if (pick.startsWith('loc:')) {
+      const had = !!doc.get(`area:${areaForCatch(doc, manifest, gen, +pick.slice(4), { create: false })}`, null);
+      const key = areaForCatch(doc, manifest, gen, +pick.slice(4));
       return [key, !had && !!doc.get(`area:${key}`, null)];
     }
-    if (area !== 'new') return [area, false];
+    if (pick !== 'new') return [pick, false];
     const key = `custom-${Date.now().toString(36)}`;
     doc.set(`area:${key}`, { name: name.trim(), order: Date.now() });
     return [key, true];

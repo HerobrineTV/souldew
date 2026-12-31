@@ -298,6 +298,21 @@ export function locationChoices(manifest, gen) {
   return [];
 }
 
+/**
+ * A name typed for a missed encounter's area (play view MissedPrompt): the open area (its key) or the place
+ * (`loc:<id>`) of that name – case and spaces aside – so it isn't a new area of its own that a partner's catch at the
+ * same place never links to. null: no such area or place.
+ */
+export function areaByName(typed, areas = [], places = []) {
+  const norm = (v) => String(v || '').trim().replace(/\s+/g, ' ').toLocaleLowerCase();
+  const n = norm(typed);
+  if (!n) return null;
+  const a = areas.find((x) => norm(x.name) === n);
+  if (a) return a.key;
+  const l = places.find((x) => norm(x.name) === n);
+  return l ? `loc:${l.id}` : null;
+}
+
 export function areaName(doc, manifest, key) {
   const list = progression(doc, manifest);
   const into = list.some((x) => x.key === key) ? null : doc.get(`area:${key}`, null)?.mergedInto; // (mergeSamePlaces)
