@@ -37,7 +37,11 @@
     "repo": "souldewapp/souldew",
     "feed": "https://github.com/{repo}/releases/latest/download/latest.json",
     "countFeed": "https://api.souldew.app/update/latest.json?v={version}&os={os}&arch={arch}&k={k}",
-    "publicKey": "MCowBQYDK2VwAyEANG4Ng/ROJT1UWYJ0XQ0k3ZfY3mYKKmiiF0tunuAzlBA="
+    "publicKey": "MCowBQYDK2VwAyEANG4Ng/ROJT1UWYJ0XQ0k3ZfY3mYKKmiiF0tunuAzlBA=",
+    "fork": {
+      "repo": "HerobrineTV/souldew",
+      "build": 1
+    }
   },
   "engines": {
     "node": ">=22.15"

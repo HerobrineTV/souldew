@@ -14,6 +14,7 @@ import {
   appImageFromEnv, appImageStagedPath, canReplaceAppImage, makeExecutable, swapAppImage, cleanupAppImageStaging, appImageRelaunch,
   scheduleUpdateChecks,
 } from './update-core.mjs';
+import { forkConfig, fetchForkRelease, nextUpdate, forkUpdate, launchMainInstaller } from './fork.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const FIRST_CHECK = 20 * 1000;
@@ -42,6 +43,8 @@ const assetName = (u) => basename(u.asset?.name || '') || (WIN ? winAssetName(u.
 export function setupUpdater({ send, trusted = () => false, autoCheck = () => true }) {
   const current = app.getVersion();
   const cfg = readUpdatesConfig();
+  const root = join(here, '..');
+  const fork = app.isPackaged ? forkConfig(cfg, root) : null; // (the fork's own builds: electron/fork.mjs)
   // SLS_UPDATE_FEED overrides the feed for testing – only while developing (`npm run app`): an installed app
   // never takes its update source from the environment. Plain http://localhost is likewise development-only.
   const feedUrl = (!app.isPackaged && process.env.SLS_UPDATE_FEED) || feedUrlFrom(cfg);
@@ -143,6 +146,13 @@ export function setupUpdater({ send, trusted = () => false, autoCheck = () => tr
     try {
       const feed = await fetchFirstFeed(feedUrlsFor(), { allowLocal, publicKey, requireSignature });
       // A release without a download for this platform (e.g. macOS only) is no update here.
+      if (fork) {
+        const release = await fetchForkRelease(fork.repo);
+        const main = assetFor(feed, target.platform, target.arch) ? feed : null;
+        if (nextUpdate({ installed: { version: current, build: fork.build }, main, fork: release }) === 'fork') {
+          return set({ phase: 'available', update: forkUpdate(release), error: null, errorCode: null, checkedAt: Date.now() });
+        }
+      }
       const action = actionFor(feed, current, target); // (minVersion never sends Windows to the manual route)
       if (action === 'none') return set({ phase: 'uptodate', update: null, checkedAt: Date.now() });
       const asset = assetFor(feed, target.platform, target.arch);
@@ -185,7 +195,7 @@ export function setupUpdater({ send, trusted = () => false, autoCheck = () => tr
   async function install() {
     const u = state.update;
     if (!u || !['available', 'error'].includes(state.phase)) return state;
-    if (updateAction(u, current) === 'none') return set({ phase: 'error', error: 'Refusing to install an older or the same version', errorCode: 'SAME_VERSION' });
+    if (!u.fork && updateAction(u, current) === 'none') return set({ phase: 'error', error: 'Refusing to install an older or the same version', errorCode: 'SAME_VERSION' });
     const asset = u.asset;
     if (!asset) return set({ phase: 'error', error: 'This update has no download for this computer', errorCode: 'NO_ASSET' });
     abort = new AbortController();
@@ -306,6 +316,15 @@ export function setupUpdater({ send, trusted = () => false, autoCheck = () => tr
     if (WIN) {
       const go = plan.willQuit({ ready: state.phase === 'ready', installer: download });
       if (!go) return;
+      if (fork && !state.update.fork) { // souldew's own release: this updater has to get into it
+        try {
+          launchMainInstaller({ installer: download, sha256: state.update.asset.sha256, installDir, root, workDir, log: join(app.getPath('userData'), 'fork-update.log'), relaunch: go.relaunch });
+          writeMarker();
+          return;
+        } catch (e) {
+          console.warn('the update helper could not be prepared, installing without it:', e.message);
+        }
+      }
       launchInstaller(download, go).catch((e) => console.warn('starting the installer on quit failed:', e.message));
       writeMarker();
       return;
