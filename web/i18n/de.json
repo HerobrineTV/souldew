@@ -6066,5 +6066,18 @@
   "map.kindRoom": "Raum",
   "map.kindArea": "Bereich",
   "map.kindRoomN": "{what}, Raum {n}",
-  "map.kindPast": "Rückblick"
+  "map.kindPast": "Rückblick",
+  "err.patchNoFitCrc": "Der Patch des ROM-Hacks passt nicht zu dieser Spieldatei: Er ist für {game} mit CRC32 {expected} gemacht, diese Datei hat {found}. Wähle diese Kopie des Spiels als Basis-ROM.",
+  "err.patchNoFitAnyGame": "die Kopie",
+  "acctErr.hubSetup": "Richte zuerst die Community ein (öffne Community – das dauert nur ein paar Sekunden) und versuch es dann noch einmal.",
+  "tpl.setupNote": "Vorlagen aus deinem Konto erscheinen hier, sobald du die Community eingerichtet hast.",
+  "app.windowLoopTitle": "Das Fenster von souldew stürzt immer wieder ab",
+  "app.windowLoopText": "Es ist innerhalb einer Minute mehrmals stehen geblieben. Deine Runs und Spielstände sind sicher. Versuch es noch einmal – passiert es weiter, beende souldew, starte es neu und schick uns „Diagnose speichern“ (Einstellungen › Info).",
+  "app.windowReloadedTitle": "Das Fenster wurde neu geladen",
+  "app.windowReloadedText": "Das Fenster von souldew ist unerwartet stehen geblieben. Was seit deinem letzten Speichern passiert ist, kann verloren sein. Passiert es wieder, schick uns bitte „Diagnose speichern“.",
+  "lib.dropEmpty": "Keine Datei angekommen",
+  "lib.dropEmptyText": "Aus einem Zip: erst entpacken. Aus Discord oder dem Browser: die Datei erst speichern. Dann hier ablegen.",
+  "play.slowRenderer": "Wähle „Automatisch“ als 3DS-Renderer (Einstellungen › Info › Fehlerbehebung): Er zeichnet mit der Grafikkarte. Das gilt ab dem nächsten Start des Spiels.",
+  "play.slowWhySoftwareChosen": "Als 3DS-Renderer ist Software eingestellt: Das Spiel wird ohne Grafikkarte gezeichnet, nur mit dem Prozessor – das ist auf den meisten Computern zu langsam.",
+  "ctr.rendererSwitchedBlack": "Das Spiel hat mit Vulkan nur ein schwarzes Bild gezeigt, deshalb hat souldew es in einem verträglicheren Vulkan-Modus neu gestartet. souldew merkt sich das für diese Grafikkarte; ändern kannst du es unter Einstellungen › Info › Fehlerbehebung."
 }

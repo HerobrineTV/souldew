@@ -8,7 +8,7 @@ import { t, ago } from '../lib/i18n.mjs';
 import { api } from '../lib/api.mjs';
 import { serverErrorText } from '../lib/errors.mjs';
 import { gameById, gameTitle, speciesName, hackById, itemName, moveName, pokeapi } from '../lib/data.mjs';
-import { players as getPlayers, live, othersOf, runMode, runSection, runStateId, isTogether, togetherGames, missedQuestion, missedChoices, stillChosen, areaNamed, markMissed, areaForCatch, genOfRun, profileOf, rules as getRules, logCheat, logWagerPaid, slotsOf, levelCap, pairState, areaName, dupeOf, areaForPlace, encounter, beforeBalls } from '../lib/run.mjs';
+import { players as getPlayers, live, othersOf, runMode, runSection, runStateId, isTogether, togetherGames, missedQuestion, missedChoices, stillChosen, areaNamed, areaByName, markMissed, areaForCatch, genOfRun, profileOf, rules as getRules, logCheat, logWagerPaid, slotsOf, levelCap, pairState, areaName, dupeOf, areaForPlace, encounter, beforeBalls } from '../lib/run.mjs';
 import { findEntry, readLiveParty, readLiveBattle, playerBattle, withBattleHp, confirmFaints, inBattleFlag, LiveTables, expandedEntry, battleEndUnsure, gameLang } from '/shared/live/parse.mjs';
 import { systemGeneration } from '/shared/romid.mjs';
 import { ctrInstallOnly } from '/shared/ctr.mjs';
@@ -915,13 +915,14 @@ export function GameSession({ session, mode }) {
       // the 3DS player stepped down to a safer renderer by itself (Settings › About › Troubleshooting › 3DS renderer: Automatic)
       if (e.data?.type === 'emu-renderer' && target.system === '3ds') {
         const labels = { compat: t('set.ctrRendererCompat', 'Vulkan (compatibility)'), software: t('set.ctrRendererSoftware', 'Software') };
-        diag('perf', { type: 'ctrRenderer', from: String(e.data.from || ''), to: String(e.data.to || '') });
+        diag('perf', { type: 'ctrRenderer', from: String(e.data.from || ''), to: String(e.data.to || ''), why: e.data.why === 'black' ? 'black' : 'crash' });
         // (Software: on most PCs far too slow to play, and Azahar's own Software renderer has crashed there too (#98) – the
         // Azahar app with OpenGL is what plays the game on such a card: the toast leads there)
         const soft = e.data.to === 'software';
         toast({ kind: 'warn', ...(soft ? { ttl: 30000 } : {}), title: t('ctr.rendererSwitched', '3DS player: now with {mode}', { mode: labels[e.data.to] || String(e.data.to) }),
           text: soft ? t('ctr.rendererSoftwareAzahar', 'Vulkan doesn’t work with this graphics card or its driver, so the game now runs without the graphics card – very slow on most computers, and it may stop. To play properly, use the Azahar app for 3DS games (Settings › Games): it plays the same games with live tracking and can use the graphics card with OpenGL.')
-            : t('ctr.rendererSwitchedCompat', 'The game stopped right after starting, so souldew started it again in a more compatible Vulkan mode. souldew remembers this for this graphics card; you can change it in Settings › About › Troubleshooting.'),
+            : e.data.why === 'black' ? t('ctr.rendererSwitchedBlack', 'The game showed only a black picture with Vulkan, so souldew started it again in a more compatible Vulkan mode. souldew remembers this for this graphics card; you can change it in Settings › About › Troubleshooting.')
+              : t('ctr.rendererSwitchedCompat', 'The game stopped right after starting, so souldew started it again in a more compatible Vulkan mode. souldew remembers this for this graphics card; you can change it in Settings › About › Troubleshooting.'),
           action: { label: t('play.slowSettings', 'Open Settings'), run: () => navigate('settings', settingsLink(soft ? 'emulator-for' : 'ctr-renderer')) } });
       }
       // the 3DS game runs but has shown nothing but black for a while (lib/ctrplayer.mjs watchBlack): a cut-off copy of the
@@ -1716,7 +1717,8 @@ export function GameSession({ session, mode }) {
     setManualFor(null);
     if (!m || !doc) return focusGame();
     if (encounter(doc, m.area, me)) setQuestions((qs) => qs.filter((x) => x !== m.q));
-    else if (m.made) doc.set(`area:${m.area}`, null); // (an area made for it and left empty goes again)
+    // (an area made for it and left empty goes again – only one made in this run's doc: never a curated route's own)
+    else if (m.made && !profileOf(manifest).curated && doc.get(`area:${m.area}`, null)) doc.set(`area:${m.area}`, null);
     focusGame();
   };
   const asked = !battle && mode === 'full' && !pendingLoad && !confirmReset && !manualFor && doc && manifest
@@ -1803,7 +1805,7 @@ export function GameSession({ session, mode }) {
         }
         if (watch.add(fps)) {
           const reached = watch.reached();
-          const tips = slowTips({ system: target.system, backends: window.sls ? gpuBackends(PLATFORM) : [], native: nativeOn, nativeOff: !nativeOn && target.system !== '3ds' && !!status?.native?.cores?.[target.system] });
+          const tips = slowTips({ system: target.system, backends: window.sls ? gpuBackends(PLATFORM) : [], native: nativeOn, nativeOff: !nativeOn && target.system !== '3ds' && !!status?.native?.cores?.[target.system], ctrRenderer: status?.config?.ctrRenderer || null });
           // (3DS: the renderer it runs with – 'software' when Vulkan didn't work on this graphics card: the notice says so)
           const renderer = target.system === '3ds' ? e.perf?.()?.renderer || null : null;
           setSlow({ reached, tips, renderer });
@@ -2631,15 +2633,17 @@ function MissedPrompt({ missed, here, onDone, onCaught, onManual }) {
   if (!areas.length && !places.length && !own) return null;
   // the area chosen → [its key, made just now] (a place of the game and a name of your own become an area)
   const areaKey = () => {
-    if (area.startsWith('loc:')) {
+    // a typed name that is an open area's or a place's name: that one – not an area of its own a partner's never links to
+    const target = area === 'new' ? areaByName(name, areas, places) || 'new' : area;
+    if (target.startsWith('loc:')) {
       // (the place of the battle under the sign's name – a game souldew has no names for has only that one)
-      const id = +area.slice(4);
-      const find = (create) => (area === pick && here ? areaForPlace(doc, manifest, gen, here, { create }) : areaForCatch(doc, manifest, gen, id, { create }));
+      const id = +target.slice(4);
+      const find = (create) => (target === pick && here ? areaForPlace(doc, manifest, gen, here, { create }) : areaForCatch(doc, manifest, gen, id, { create }));
       const had = !!doc.get(`area:${find(false)}`, null);
       const key = find(true);
       return [key, !had && !!doc.get(`area:${key}`, null)];
     }
-    if (area !== 'new') return [area, false];
+    if (target !== 'new') return [target, false];
     const had = areaNamed(doc, manifest, name); // (a partner's of the same name: the same place)
     if (had && !encounter(doc, had, me)) return [had, false];
     const key = `custom-${Date.now().toString(36)}`;

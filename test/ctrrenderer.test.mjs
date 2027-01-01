@@ -298,3 +298,81 @@ test('Software renderer: the stop, the step down and the slowdown name it and le
   const { slowTips } = await import('../web/lib/slowdown.mjs');
   assert.deepEqual(slowTips({ system: '3ds', backends: ['auto', 'd3d11'] }), ['azahar', 'power']);
 });
+
+// A Vulkan driver that runs the game but draws nothing: the page sees only black (lib/ctrplayer.mjs watchBlack) and asks
+// for the step down "auto" takes after a crash – the same relaunch. It is remembered for the card only once compat shows
+// a picture: black there too is the game file (cut off) or a slow start, not the card – and the deliberate stop of the
+// Vulkan host is no crash in the diagnostics or the players' log.
+test('auto: only black from Vulkan → the page asks, the session goes on with compat (remembered once it shows a picture); never for a fixed renderer or compat', async () => {
+  await quietly(async () => {
+    const ctr = sessions({ FAKE_FAIL: 'none' });
+    const failed = [];
+    ctr.onRendererFailed = (x) => failed.push(`${x.from}>${x.to}`);
+    const id = ctr.start({ rom: 'r', key: 'k-black', tools, renderer: 'vulkan', auto: true });
+    const p = page();
+    ctr.attach(id, p.res);
+    await until(() => p.messages().some((m) => /"loaded"/.test(m.text) && /"vulkan"/.test(m.text)));
+    const logged = JSON.stringify(ctr.diagnostics().log); // (the players' log of the tests before)
+    assert.equal(ctr.pictureShown(id), false, 'no step down waits');
+    assert.equal(ctr.stepDown(id), true);
+    await until(() => p.messages().some((m) => /"loaded"/.test(m.text) && /"compat"/.test(m.text)));
+    assert.deepEqual(failed, [], 'not remembered before compat shows a picture');
+    assert.equal(ctr.status().renderer, 'compat');
+    assert.equal(ctr.status().running, true);
+    assert.ok(!p.messages().some((m) => /"error"/.test(m.text)), 'no "stopped" on the page');
+    assert.match(ctr.current.log.join(''), /only black pictures with the renderer "vulkan" – starting it again with "compat"/);
+    assert.equal(ctr.last, null, 'the deliberate stop is no crash in the diagnostics');
+    assert.equal(JSON.stringify(ctr.diagnostics().log), logged, '… nor in the players\' log');
+    assert.equal(ctr.stepDown(id), false, 'compat is as far as a black picture goes');
+    // the page sees a picture with compat: now it is remembered for this card – once
+    assert.equal(ctr.pictureShown(id), true);
+    assert.deepEqual(failed, ['vulkan>compat']);
+    assert.equal(ctr.pictureShown(id), false);
+    assert.deepEqual(failed, ['vulkan>compat']);
+    ctr.stop();
+    await until(() => ctr.current === null);
+    // black with compat too (a cut-off game file): never a picture – nothing remembered when the game is closed
+    const dark = sessions({ FAKE_FAIL: 'none' });
+    const darkFailed = [];
+    dark.onRendererFailed = (x) => darkFailed.push(`${x.from}>${x.to}`);
+    const id3 = dark.start({ rom: 'r', key: 'k-black-file', tools, renderer: 'vulkan', auto: true });
+    const p3 = page();
+    dark.attach(id3, p3.res);
+    await until(() => p3.messages().some((m) => /"loaded"/.test(m.text) && /"vulkan"/.test(m.text)));
+    assert.equal(dark.stepDown(id3), true);
+    await until(() => p3.messages().some((m) => /"loaded"/.test(m.text) && /"compat"/.test(m.text)));
+    dark.stop();
+    await until(() => dark.current === null);
+    assert.deepEqual(darkFailed, []);
+    assert.equal(dark.last, null);
+    const fixed = sessions({ FAKE_FAIL: 'none' });
+    const id2 = fixed.start({ rom: 'r', key: 'k-black-fixed', tools, renderer: 'vulkan', auto: false });
+    assert.equal(fixed.stepDown(id2), false);
+    assert.throws(() => fixed.stepDown('nope'), (e) => e.code === 'noCtrSession');
+    fixed.stop();
+    await until(() => fixed.current === null);
+  });
+  const { readFileSync } = await import('node:fs');
+  const player = readFileSync(new URL('../web/lib/ctrplayer.mjs', import.meta.url), 'utf8');
+  assert.match(player, /if \(st\.auto && st\.renderer === 'vulkan' && black\.ms >= BLACK_STEP_MS\) return stepDownBlack\(\);/);
+  assert.match(player, /fetch\('\/api\/ctr\/stepdown'/);
+  // the step down after only black is told (and remembered by the server) once the safer renderer shows a picture; the
+  // black seconds go on counting with it, so the notice for a game black with both comes no later than 45 s of black
+  assert.match(player, /if \(st\.steppedForBlack\) black\.confirm = \{ from: st\.renderer, to: e\.renderer \};/);
+  assert.match(player, /black\.lit = true;\s*if \(black\.confirm\) confirmRenderer\(\);/);
+  assert.match(player, /post\(\{ type: 'emu-renderer', from, to, why: 'black' \}\);\s*fetch\('\/api\/ctr\/picture'/);
+  assert.match(player, /Object\.assign\(black, \{ lit: false, last: 0, told: false \}\);/, 'black.ms kept over the step down');
+  assert.match(readFileSync(new URL('../server/app.mjs', import.meta.url), 'utf8'), /\/\^\\\/api\\\/ctr\\\/picture\$\/[^\n]*\n[^\n]*\n\s*return \{ ok: ctr\.pictureShown\(/);
+  assert.match(readFileSync(new URL('../web/views/play.mjs', import.meta.url), 'utf8'), /e\.data\.why === 'black' \? t\('ctr\.rendererSwitchedBlack'/);
+});
+
+test('the 3DS renderer set to Software by hand: the slowdown notice says so and leads to "Automatic"', async () => {
+  const { slowTips } = await import('../web/lib/slowdown.mjs');
+  assert.deepEqual(slowTips({ system: '3ds', ctrRenderer: 'software' }), ['renderer', 'azahar', 'power']);
+  assert.deepEqual(slowTips({ system: '3ds', ctrRenderer: 'auto' }), ['azahar', 'power'], 'auto stepped down by itself: Automatic is set already');
+  const { readFileSync } = await import('node:fs');
+  const dock = readFileSync(new URL('../web/views/playdock.mjs', import.meta.url), 'utf8');
+  assert.match(dock, /renderer: 'ctr-renderer'/);
+  assert.match(dock, /chosen \? t\('play\.slowWhySoftwareChosen'/);
+  assert.match(readFileSync(new URL('../web/views/play.mjs', import.meta.url), 'utf8'), /ctrRenderer: status\?\.config\?\.ctrRenderer \|\| null/);
+});

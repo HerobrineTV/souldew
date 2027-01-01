@@ -381,8 +381,9 @@ test('a Platinum save from melonDS reaches the run: the team, and a catch filed 
 
 // #43: a new game prepares its flash during the intro (Blaze Black 2 Redux, Black 2: the fast player hands souldew a
 // battery save half a minute in) – that file holds no save yet, and "Save file unreadable" at the intro of every new
-// run only alarmed players. A save that was readable and then isn't, or one that was there when the watch started and
-// can't be read, still says so.
+// run only alarmed players. "Can't read the save file" also came for a DS Gen 4/5 game whose file was there when the watch
+// started but held no save yet (a new game's flash from an earlier start). Only a run whose save was read in this
+// session hears that its save holds none now.
 test('a new game\'s prepared flash (no save in it yet) is no error message; the first in-game save is read as always', async (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'souldew-savewatch-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
@@ -402,7 +403,15 @@ test('a new game\'s prepared flash (no save in it yet) is no error message; the 
   // readable before, unreadable now: said
   writeFileSync(sav, prepared);
   assert.ok(await until(() => events.some((e) => e.ev === 'save-error')));
-  // a file there from the start that holds no save (a broken save of an older session): said too
+  // the same run watched anew (the emulator started again) after its save was read in this session: still said
+  writeFileSync(sav, sinnohSave('pt', [{ p: 0, count: 1, party: [STARTER] }]));
+  assert.ok(await until(() => last() === '390'));
+  const said = events.filter((e) => e.ev === 'save-error').length;
+  w.watch('r1', sav);
+  writeFileSync(sav, prepared);
+  assert.ok(await until(() => events.filter((e) => e.ev === 'save-error').length > said));
+  // a file there from the start that holds no save (DS Gen 4/5: a new game's flash from an earlier start, an old save the
+  // game is about to write over): no message until a save of this run was read – then "unreadable" is news
   const dir2 = mkdtempSync(join(tmpdir(), 'souldew-savewatch-'));
   t.after(() => rmSync(dir2, { recursive: true, force: true }));
   const sav2 = join(dir2, 'p1.sav');
@@ -410,5 +419,11 @@ test('a new game\'s prepared flash (no save in it yet) is no error message; the 
   const b = watcherFor(dir2);
   t.after(() => b.w.unwatch('r2'));
   b.w.watch('r2', sav2);
+  assert.ok(await until(() => b.w.status('r2').errorCode === 'saveNotFound'), 'read, and why it holds no save is in the status');
+  await sleep(300);
+  assert.equal(b.events.filter((e) => e.ev === 'save-error').length, 0, 'no message');
+  writeFileSync(sav2, sinnohSave('pt', [{ p: 0, count: 1, party: [STARTER] }]));
+  assert.ok(await until(() => b.last() === '390'));
+  writeFileSync(sav2, prepared);
   assert.ok(await until(() => b.events.some((e) => e.ev === 'save-error')));
 });

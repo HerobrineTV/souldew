@@ -20,6 +20,7 @@ import { validUiScale, fitUiScale, windowChromeAt } from '../shared/uiscale.mjs'
 import { startMode, readPointer, writePointer, targetFor, planCopy, freeSpace, oldCopyInfo, removeOldCopy, forgetMovedAway, moveEntry, onFatDrive, largestFile, FAT_MAX, HEADROOM } from '../server/lib/datamove.mjs';
 import { samePath } from '../server/lib/fsutil.mjs';
 import { runMove, askMissing } from './maintenance.mjs';
+import { windowLogFile, appendWindowLog, readWindowLog, goneRecord, reloadPolicy } from './rendergone.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 // An installed app takes no account service, dev pack or dev key from the environment (server/app.mjs DEV_SWITCHES –
@@ -160,6 +161,40 @@ app.on('child-process-gone', (e, details) => {
   const patch = crashDecision(gpu.backend, gpuCrashes);
   if (patch && readConfig().gpuBackend === gpu.backend) patchConfig(patch);
 });
+
+// The window's page process went away (a blank window mid-game, reported on Discord): logged in the data folder, and
+// the window reloads – at most a few times a minute, then the player is asked (electron/rendergone.mjs).
+const WINDOW_LOG = windowLogFile(app.getPath('userData'));
+const reloads = reloadPolicy();
+let quittingNow = false;
+let recovered = null; // { reason } once a reload after a crash is under way – the reloaded page asks for it (window-recovered)
+app.on('before-quit', () => { quittingNow = true; });
+app.on('sls-quit-cancelled', () => { quittingNow = false; });
+function onPageGone(wc, details) {
+  const action = reloads.decide(details, { quitting: quittingNow || closeOk });
+  goneLog.push({ at: new Date().toISOString(), type: 'Renderer', reason: details?.reason ?? null, exitCode: details?.exitCode ?? null });
+  if (goneLog.length > 20) goneLog.shift();
+  if (action === 'ignore' || wc.isDestroyed()) return;
+  appendWindowLog(goneRecord(details, action), WINDOW_LOG);
+  console.warn(`window page gone (${details?.reason}, exit code ${details?.exitCode}) – ${action}`);
+  unsaved = null; // (the page that had the progress is gone – closing mustn't ask about it)
+  if (action === 'reload') {
+    recovered = { reason: String(details?.reason || '') };
+    wc.reload();
+    return;
+  }
+  const t = mainTexts();
+  dialog.showMessageBox(win, {
+    type: 'error', buttons: [t('err.retry', 'Try again'), t('menu.quit', 'Quit')], defaultId: 0, cancelId: 1,
+    message: t('app.windowLoopTitle', 'souldew’s window keeps crashing'),
+    detail: t('app.windowLoopText', 'It stopped several times within a minute. Your runs and saves are safe. Try again – if it keeps happening, quit souldew, start it again and send “Save diagnostics” (Settings › About).'),
+  }).then(({ response }) => {
+    if (response === 1 || !win || win.isDestroyed()) return app.quit();
+    reloads.reset();
+    recovered = { reason: String(details?.reason || '') };
+    win.webContents.reload();
+  });
+}
 
 let win = null;
 let serverUrl = null;
@@ -331,6 +366,7 @@ function createWindow() {
   win.on('enter-full-screen', () => send('fullscreen', true));
   win.on('leave-full-screen', () => send('fullscreen', false));
   win.webContents.on('did-finish-load', () => send('fullscreen', win.isFullScreen()));
+  win.webContents.on('render-process-gone', (e, details) => onPageGone(win.webContents, details));
   win.loadURL(serverUrl);
   // External links open in the default browser, never inside the app – and only https links. The app never
   // opens a second window of its own (it would get the preload bridge), so new windows are always denied.
@@ -817,7 +853,13 @@ handle('gpu-info', async () => {
   try {
     featureStatus = app.getGPUFeatureStatus();
   } catch {}
-  return { backend: gpu.backend, safe: gpu.safe, switches: gpu.switches.map(([n, v]) => (v == null ? `--${n}` : `--${n}=${v}`)), featureStatus, info, processesGone: goneLog.slice() };
+  return { backend: gpu.backend, safe: gpu.safe, switches: gpu.switches.map(([n, v]) => (v == null ? `--${n}` : `--${n}=${v}`)), featureStatus, info, processesGone: goneLog.slice(), windowGone: readWindowLog(WINDOW_LOG, 5) };
+});
+// Reloaded after its page crashed: the page asks once and says so (web/app.mjs) – null otherwise.
+handle('window-recovered', () => {
+  const r = recovered;
+  recovered = null;
+  return r;
 });
 // "Restart now" (e.g. after changing the graphics backend): quit as usual – the unsaved-progress question may still
 // keep the game open – and start again once quitting is final. Linux: the AppImage file, as the updater does. After a

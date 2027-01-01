@@ -420,3 +420,35 @@ test('1b: challenge progress, badges and the field; death moments; live watching
   assert.equal(me.settings.live_watch, 'public');
   await a.post('/api/account/logout');
 });
+
+// #125: an account that never set up the Community – an older service answers 403 hub_setup_required even for the own
+// templates, and the whole list failed with "The account service had a problem"
+test('Community not set up: My templates still load (the ones kept here), a private one is kept, sharing says what helps', async () => {
+  const { serverErrorText } = await import('../web/lib/errors.mjs');
+  const sam = fake.addUser({ handle: 'samwise', display_name: 'Sam' });
+  const a = await app();
+  await a.post('/api/account/logout');
+  await a.post('/api/account/hub/templates', tpl('Made signed out'));
+  await a.signIn(sam);
+  const list = await quiet(() => a.get('/api/account/hub/templates'));
+  assert.equal(list.status, 200);
+  assert.equal(list.body.setup, true);
+  assert.deepEqual(list.body.templates.map((t) => t.name), ['Made signed out']);
+  const made = (await quiet(() => a.post('/api/account/hub/templates', tpl('Made before setup')))).body;
+  assert.equal(made.template.local, true, 'kept here, not lost');
+  const shared = await quiet(() => a.post('/api/account/hub/templates', { ...tpl('Shared'), visibility: 'public' }));
+  assert.equal(shared.status, 403);
+  assert.equal(shared.body.vars?.code, 'hub_setup_required');
+  assert.match(serverErrorText(shared.body, shared.status), /Set up the Community first/);
+  assert.equal((await quiet(() => a.get('/api/account/hub/templates?scope=popular'))).status, 403, 'others’ templates: the page says to set up');
+  for (const f of ['web/views/templatebar.mjs', 'web/views/community/templates.mjs']) {
+    assert.match(readFileSync(new URL(`../${f}`, import.meta.url), 'utf8'), /mine\.data\?\.setup && .*t\('tpl\.setupNote'/, `${f}: says why the account's templates aren't there`);
+  }
+  // set up: the ones kept here go to the account
+  hub.setup(sam);
+  const after = (await a.get('/api/account/hub/templates')).body;
+  assert.equal(after.setup, undefined);
+  assert.deepEqual(after.templates.map((t) => t.name).sort(), ['Made before setup', 'Made signed out']);
+  assert.ok(after.templates.every((t) => !t.local));
+  await a.post('/api/account/logout');
+});

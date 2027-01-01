@@ -13,6 +13,7 @@ import { hackProfile } from '../hackprofiles.mjs';
 import { BATTLE_CODE5, gen5CodeFamily, validBattleCode5 } from './battle5.mjs';
 import { foeOut } from './foeout.mjs';
 import { gbPartyCheck, gbBaseFromRom, noteCheck, ownerOk } from './selfcheck.mjs';
+import { shedinjaPair, keyShedinjaCopies } from './shedinja.mjs';
 
 const hex = (v) => (typeof v === 'string' ? parseInt(v, 16) : Number(v));
 const u16le = (b, o) => b[o] | (b[o + 1] << 8);
@@ -596,8 +597,9 @@ function pk3Run(ram, o, T, state = null) {
     if (!pid && !u32le(d, 4)) break;
     const m = parsePk3(d, T);
     // (a struct the game is writing right now, or a slot shown twice while the menu swaps two: torn, read again – a
-    // clone, the same Pokémon twice for good, is no misread: keyClones)
-    if (!validPk3(m, d) || (pids.includes(pid) && !mons.some((x) => sameClone(x, m)))) {
+    // clone, the same Pokémon twice for good, is no misread: keyClones; nor is a Shedinja next to the Ninjask it was
+    // copied from: shedinja.mjs)
+    if (!validPk3(m, d) || (pids.includes(pid) && !mons.some((x) => sameClone(x, m) || shedinjaPair(x, m)))) {
       if (state && !pids.includes(pid) && m?.bad) {
         const sig = Array.prototype.join.call(d.subarray(0, 32), ',');
         const seen = state.runBad || (state.runBad = {});
@@ -768,8 +770,9 @@ function readGen3(entry, read, T, state = {}) {
     if (m.level < 1 || m.level > 100 || m.hp > m.maxHp) return { invalid: true };
     // Level, HP and stats (80-99) are neither encrypted nor checksummed: a slot the party menu is swapping reads as
     // one mon with the other's numbers – or the same mon twice. Stats over 999 or a duplicate: try again next poll.
-    // (a clone – the same Pokémon twice for good, its data alike – is two Pokémon: keyClones waits one poll for it)
-    if (party.some((x) => x.pid === m.pid && !sameClone(x, m)) || !gen3StatsOk(slot, m.isEgg)) return { torn: true };
+    // (a clone – the same Pokémon twice for good, its data alike – is two Pokémon: keyClones waits one poll for it; so
+    // are a Ninjask and the Shedinja copied from it when it evolved: shedinja.mjs)
+    if (party.some((x) => x.pid === m.pid && !sameClone(x, m) && !shedinjaPair(x, m)) || !gen3StatsOk(slot, m.isEgg)) return { torn: true };
     if (state.bad3) delete state.bad3[i]; // a good read: a Bad Egg there has to be seen three times anew
     party.push(m);
   }
@@ -819,7 +822,7 @@ function lentParty3(entry, read, T, party) {
   const saved = [];
   for (let i = 0; raw && i < n; i++) {
     const m = parsePk3(raw.subarray(i * 100, i * 100 + 100), T);
-    if (!m || m.bad || m.level < 1 || m.level > 100 || m.hp > m.maxHp || saved.some((x) => x.pid === m.pid)) return { torn: true };
+    if (!m || m.bad || m.level < 1 || m.level > 100 || m.hp > m.maxHp || saved.some((x) => x.pid === m.pid && !shedinjaPair(x, m))) return { torn: true };
     saved.push(m);
   }
   if (!raw) return { torn: true };
@@ -1078,8 +1081,9 @@ function readPartyCore(read, addr, size, gen, T) {
     const m = pkMon(raw.subarray(i * size, (i + 1) * size), gen, T);
     // the same PID twice with other data: a misread. The same mon twice is a read halfway through a swap in the party
     // menu (the copy is done, the old slot not yet) – or a clone (a cloning glitch): keyClones tells them apart (a clone
-    // stays, a swap is gone a poll later)
-    if (!m || party.some((x) => x.pid === m.pid && !sameClone(x, m))) return null;
+    // stays, a swap is gone a poll later). A Ninjask and the Shedinja copied from it share their PID too (shedinja.mjs):
+    // with both in the team no team was read at all.
+    if (!m || party.some((x) => x.pid === m.pid && !sameClone(x, m) && !shedinjaPair(x, m))) return null;
     party.push(m);
   }
   return party;
@@ -1144,12 +1148,23 @@ function readDS(entry, read, T, state) {
   // 1b) Gen 4 in the other languages (no pointer of their own): the save data through the NitroSDK module params
   // (*(0x02000BA8)+0x20 on HGSS/Pt, *(0x02000B70)+0x20 on DP) – its party, once the trainer there owns a Pokémon of it
   if (!core && gen === 4 && entry.scanOnly) {
-    const own = savedParty4(entry, read, T);
+    const own = savedParty4(entry, read, T, { trusted: !!state.ownSave });
     if (own) {
       state.saveBase = own.base;
       state.partyAddr = own.core;
       state.ownedTeam = true;
+      state.ownSave = true;
       return dsResult(entry, read, T, state, own.party);
+    }
+    // The save data the module params lead to held the trainer's own team in this session: that is where the team is
+    // (like the pointer of 1). Not readable right now – a Pokémon being rewritten, the save being written or loaded, the
+    // title screen after a reset – means nothing this poll, not a scan: the scan finds the older copies of the save data
+    // the game leaves in RAM, with the trainer's own team of back then (#126: a German HeartGold switched every few
+    // seconds between the team and an older save's – the levels, the level cap 60 ↔ 42 and Porygon2 evolving again and
+    // again).
+    if (state.ownSave) {
+      state.partyAddr = null;
+      return null;
     }
   }
   // 2) remembered address from a previous scan (Gen 5: one that isn't the trainer's own – picked before the save blocks
@@ -1239,9 +1254,10 @@ function ownedCopy(entry, read, T, addr, size) {
 
 /**
  * Gen 4 (any language): the save data the NitroSDK module params lead to and the party in it – only when the trainer in
- * its general block owns a Pokémon of that party. → { base, core, party } or null.
+ * its general block owns a Pokémon of that party (`trusted`: the place has held the trainer's own team in this session
+ * already – a team of traded Pokémon only is read there too). → { base, core, party } or null.
  */
-function savedParty4(entry, read, T) {
+function savedParty4(entry, read, T, { trusted = false } = {}) {
   if (!entry.partyMonsOffset) return null;
   const mp = read(/^(diamond|pearl)/.test(entry.id) ? 0x02000b70 : 0x02000ba8, 4);
   const mpv = mp ? u32le(mp, 0) : 0;
@@ -1250,7 +1266,7 @@ function savedParty4(entry, read, T) {
   const core = base + hex(entry.partyMonsOffset) - 8;
   if (base < 0x02000000 || core + 8 >= 0x02400000) return null;
   const party = readPartyCore(read, core, 236, 4, T);
-  return party && ownsTeam(entry, read, base, party) ? { base, core, party } : null;
+  return party && (trusted || ownsTeam(entry, read, base, party)) ? { base, core, party } : null;
 }
 
 /** Party, PC boxes and badges of a DS game whose party was found at state.partyAddr. */
@@ -1539,7 +1555,8 @@ export function readSaveFile(entry, file, T) {
   const size = entry.gen === 5 ? 220 : 236;
   const party = readPartyCore(read, state.partyAddr, size, entry.gen, T);
   if (!party) throw saveFileError('saveNotFound', 'No team in the save');
-  const res = dsResult(entry, read, T, state, party);
+  // (a Shedinja copied from a Ninjask has its key: keyed apart like the live readers do – shedinja.mjs)
+  const res = keyShedinjaCopies(dsResult(entry, read, T, state, party));
   // the trainer: Gen 4 PKHeX Trainer1 (name 8 chars, TID/SID +0x10/+0x12, play time +0x22), Gen 5 the trainer block
   // (name UTF-16 at +0x4, TID/SID +0x14/+0x16)
   let trainer = { name: '', tid: null, sid: null };
@@ -1579,7 +1596,8 @@ export function readSaveFile(entry, file, T) {
 export function readLiveParty(entry, read, T, state = {}) {
   if (!entry) return null;
   if (entry.gen <= 2) return withClones(readGB(entry, read, T, state), state);
-  const res = entry.gen >= 6 ? readGen67(entry, read, state) : entry.gen === 3 ? readGen3(entry, read, T, state) : readDS(entry, read, T, state);
+  // (a Shedinja copied from a Ninjask has its key: keyed apart – shedinja.mjs)
+  const res = keyShedinjaCopies(entry.gen >= 6 ? readGen67(entry, read, state) : entry.gen === 3 ? readGen3(entry, read, T, state) : readDS(entry, read, T, state), state);
   const out = entry.gen >= 6 ? res : withClones(res, state);
   return out?.party && !settled(out.party, state) ? { torn: true } : out;
 }

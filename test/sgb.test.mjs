@@ -65,13 +65,17 @@ test('.sgb is a Game Boy ROM extension: identified like .gb (a Color game stays 
   assert.equal(matchCatalog(red, catalog())?.game?.id, 'pokemon-red');
 });
 
-test('the upload, the pickers and the drop zone take .sgb', () => {
+test('the upload, the pickers and the drop zone take .sgb', async () => {
   assert.equal(extname(uploadTarget('Pokemon Red.sgb')), '.sgb');
   assert.equal(extname(uploadTarget('POKEMON BLUE.SGB')), '.SGB');
   const main = readFileSync(join(ROOT, 'electron', 'main.mjs'), 'utf8');
   assert.match(main, /extensions: \[[^\]]*'sgb'/, 'the file dialog filter');
   const lib = readFileSync(join(ROOT, 'web', 'views', 'library.mjs'), 'utf8');
-  assert.match(lib, /input\.accept = '[^']*\.sgb[,']/, 'the browser file picker');
+  // the browser file picker and the drop zone: one list (web/lib/dropfiles.mjs ADD_EXTS)
+  assert.match(lib, /input\.accept = ADD_EXTS\.map\(\(x\) => `\.\$\{x\}`\)\.join\(','\);/, 'the browser file picker');
+  const { ADD_EXTS, addable } = await import('../web/lib/dropfiles.mjs');
+  assert.ok(ADD_EXTS.includes('sgb'));
+  assert.equal(addable('POKEMON BLUE.SGB'), true, 'the drop zone');
 });
 
 test('the library lists .sgb ROMs – loose and inside a zip – as Game Boy games of the catalog', () => {
@@ -174,5 +178,5 @@ test('a patch that doesn\'t fit the ROM: 422 patchNoFit with what the patcher sa
   writeFileSync(bps, withCrc);
   assert.throws(() => preparePatchedRom(rom, bps), (e) => e.status === 422 && e.code === 'patchNoFit' && /BPS/.test(e.vars?.detail || ''));
   const errors = readFileSync(join(ROOT, 'web/lib/errors.mjs'), 'utf8');
-  assert.match(errors, /patchNoFit: \(v\) => t\('err\.patchNoFit',/);
+  assert.match(errors, /patchNoFit: \(v\) => \(v\?\.expected[^\n]*\n[\s\S]{0,400}: t\('err\.patchNoFit',/);
 });

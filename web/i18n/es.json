@@ -6066,5 +6066,18 @@
   "map.kindRoom": "Sala",
   "map.kindArea": "Zona",
   "map.kindRoomN": "{what}, sala {n}",
-  "map.kindPast": "Recuerdo"
+  "map.kindPast": "Recuerdo",
+  "err.patchNoFitCrc": "El parche del ROM hack no encaja con este archivo del juego: está hecho para {game} con CRC32 {expected}, este archivo tiene {found}. Elige esa copia del juego como ROM base.",
+  "err.patchNoFitAnyGame": "la copia",
+  "acctErr.hubSetup": "Configura primero la comunidad (abre Comunidad – solo tarda unos segundos) y vuelve a intentarlo.",
+  "tpl.setupNote": "Las plantillas guardadas en tu cuenta aparecen aquí en cuanto configures la comunidad.",
+  "app.windowLoopTitle": "La ventana de souldew se cierra una y otra vez",
+  "app.windowLoopText": "Se ha detenido varias veces en un minuto. Tus runs y partidas guardadas están a salvo. Vuelve a intentarlo; si sigue pasando, cierra souldew, ábrelo de nuevo y envíanos «Guardar diagnóstico» (Ajustes › Acerca de).",
+  "app.windowReloadedTitle": "La ventana se ha recargado",
+  "app.windowReloadedText": "La ventana de souldew se detuvo de forma inesperada. Puede que se haya perdido lo que hiciste desde tu último guardado. Si vuelve a pasar, envíanos «Guardar diagnóstico».",
+  "lib.dropEmpty": "No ha llegado ningún archivo",
+  "lib.dropEmptyText": "Si viene de un zip, descomprímelo primero; si viene de Discord o del navegador, guarda antes el archivo. Luego suéltalo aquí.",
+  "play.slowRenderer": "Elige «Automático» como renderizador de 3DS (Ajustes › Acerca de › Solución de problemas): dibuja con la tarjeta gráfica. Se aplica la próxima vez que inicies el juego.",
+  "play.slowWhySoftwareChosen": "El renderizador de 3DS está en Software: el juego se dibuja sin la tarjeta gráfica, solo con el procesador – eso es demasiado lento en la mayoría de ordenadores.",
+  "ctr.rendererSwitchedBlack": "El juego solo mostraba una imagen negra con Vulkan, así que souldew lo inició de nuevo en un modo Vulkan más compatible. souldew lo recuerda para esta tarjeta gráfica; puedes cambiarlo en Ajustes › Acerca de › Solución de problemas."
 }

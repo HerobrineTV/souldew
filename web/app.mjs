@@ -25,7 +25,7 @@ import { attachMates } from './lib/areamap.mjs';
 import { TogetherCards } from './views/together.mjs';
 import { sessionsIn, outcomeOf, recordResult } from './lib/wager.mjs';
 import { play } from './lib/sound.mjs';
-import { Ctx, Toasts, Led, Modal, DialogBoundary } from './lib/ui.mjs';
+import { Ctx, Toasts, Led, Modal, DialogBoundary, saveDiagnostics } from './lib/ui.mjs';
 import { groupArrowKeys } from './lib/a11y.mjs';
 import { startPadNav } from './lib/padnav.mjs';
 import { leaveHeld } from './lib/leaveguard.mjs';
@@ -717,6 +717,18 @@ function App() {
         text: choose ? t('set.gpuSafeToast', 'souldew draws without the graphics card this time (slower). Pick another graphics backend in Settings › About › Troubleshooting, then restart normally.')
           : t('set.gpuSafeToastMac', 'souldew draws without the graphics card this time (slower). Quit and start it again for the normal mode.'),
         ...(choose ? { action: { label: t('play.slowSettings', 'Open Settings'), run: () => navigate('settings', settingsLink('gpu')) } } : {}) });
+    }).catch(() => {});
+  }, [ready, boot]);
+
+  // The window was reloaded because its page crashed (electron/main.mjs onPageGone): say so once – a game that ran on the
+  // Play page has started again from its save
+  useEffect(() => {
+    if (!ready || boot || typeof window.sls?.windowRecovered !== 'function') return;
+    window.sls.windowRecovered().then((r) => {
+      if (!r) return;
+      toast({ kind: 'warn', ttl: 20000, title: t('app.windowReloadedTitle', 'The window was reloaded'),
+        text: t('app.windowReloadedText', 'souldew’s window stopped unexpectedly. Anything since your last save may be lost. If it happens again, please send “Save diagnostics”.'),
+        action: { label: t('play.diag', 'Save diagnostics'), run: () => saveDiagnostics() } });
     }).catch(() => {});
   }, [ready, boot]);
 

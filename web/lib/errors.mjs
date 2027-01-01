@@ -43,6 +43,8 @@ function accountError({ code, field, retryAfter } = {}) {
     opt_in_required: t('acctErr.optIn', 'Turn on “Show my runs on my profile” first.'),
     not_configured: t('acctErr.notConfigured', 'The account service isn’t ready yet – try again later.'),
     signed_in: t('acctErr.signedIn', 'You’re already signed in – sign out first to use another account.'),
+    // (an account that never set up the Community – #125: rule templates said "The account service had a problem")
+    hub_setup_required: t('acctErr.hubSetup', 'Set up the Community first (open Community – it takes a few seconds), then try again.'),
   }[code] || t('acctErr.other', 'The account service had a problem – try again later.');
 }
 
@@ -220,7 +222,11 @@ const TEXTS = {
   areaMapFailed: () => t('err.areaMapFailed', 'The map couldn’t be read from this game'),
   badRequest: () => t('err.badRequest', 'The request isn’t valid'),
   badSeed: (v) => t('err.badSeed', 'Invalid seed for {name}', v),
-  patchNoFit: (v) => t('err.patchNoFit', 'The ROM hack’s patch doesn’t fit this game file ({detail}) – it was made for another copy of the game, or the file is damaged.', v),
+  // (a server that knows which copy the patch was made for names its CRC32 – and the game, when the catalog has it)
+  patchNoFit: (v) => (v?.expected && v?.found
+    ? t('err.patchNoFitCrc', 'The ROM hack’s patch doesn’t fit this game file: it was made for {game} with CRC32 {expected}, this file has {found}. Pick that copy of the game as the base ROM.',
+      { ...v, game: v.game || t('err.patchNoFitAnyGame', 'the copy') })
+    : t('err.patchNoFit', 'The ROM hack’s patch doesn’t fit this game file ({detail}) – it was made for another copy of the game, or the file is damaged.', v)),
   wrongBaseRom: (v) => t('err.wrongBaseRom', 'Wrong base ROM: {name} needs the game with CRC32 {expected}, this one has {found}.', v),
   patchResult: (v) => t('err.patchResult', 'Patching gave another game than {name} should (CRC32 {found} instead of {expected}) – is it the right base ROM?', v),
   // Java starts and crashes (#40: macOS 27 on Apple Silicon with System Integrity Protection off – every HotSpot JVM)

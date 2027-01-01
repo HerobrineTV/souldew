@@ -7,6 +7,7 @@
 import * as controls from '/lib/controls.mjs';
 import { setLang, guessLang, t } from '/lib/i18n.mjs';
 import { serverErrorText } from '/lib/errors.mjs';
+import { romMisfit } from '/lib/startfail.mjs';
 import { openHostStream } from '/lib/hoststream.mjs';
 import { LINK_CMD, LINK_MSG } from '/shared/link.mjs';
 import { b64 } from '/lib/bytes.mjs';
@@ -1377,6 +1378,7 @@ async function start() {
     body: JSON.stringify({ rom: q.get('rom'), key: q.get('key'), system: SYSTEM, save: save.bytes ? b64(save.bytes) : null, saveUrl: save.state === 'failed' ? null : q.get('save'), clock: CLOCK, levelCap: HARD_CAP }),
   });
   const j = await res.json().catch(() => ({}));
+  if (!res.ok && romMisfit(j?.code)) return misfit(j, res.status);
   if (!res.ok) return fail(serverErrorText(j, res.status));
   hardCapStarted(j.hardcap);
   st.id = j.id;
@@ -1394,6 +1396,16 @@ async function start() {
     stop();
   }, BOOT_TIMEOUT_MS);
   startPump();
+}
+/**
+ * The game file can't be made (a patch that doesn't fit this copy of the game – Boundless Black 2 on Black): the browser
+ * player would only get the same answer and show "Network Error", so no fallback – the play view says why (StartFailed).
+ */
+function misfit(j, status) {
+  st.error = serverErrorText(j, status);
+  const w = document.getElementById('wait');
+  if (w) w.textContent = st.error;
+  post({ type: 'emu-failed', message: '', rom: { status, code: j.code, error: j.error || null, vars: j.vars || null } });
 }
 /** A link session the play view started (web/lib/linksession.mjs): attach to it. The server booted it with the run's save. */
 function startLinked(status, save) {

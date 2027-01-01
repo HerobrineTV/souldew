@@ -687,7 +687,8 @@ export function discoverRoms({ roots = discoverRoots(), known = [], maxDepth = 4
 const entryBase = (name) => String(name).split(/[\\/]/).pop();
 const junkEntry = (name) => /(^|[\\/])__MACOSX[\\/]/.test(name) || entryBase(name).startsWith('._');
 
-function nameLike(file, hackName) {
+/** Whether a file name looks like a hack's name ("Boundless Black 2 v1.0.8.xdelta" – "Pokémon Boundless Black 2"). */
+export function nameLike(file, hackName) {
   const norm = (s) => String(s || '').toLowerCase().replace(/pok[eé]mon/g, '').replace(/[^a-z0-9]+/g, '');
   const a = norm(file);
   const b = norm(hackName);

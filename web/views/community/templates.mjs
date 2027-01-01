@@ -277,6 +277,7 @@ export function TemplatesTab({ params = {}, me, signedIn }) {
     </div>
     ${!signedIn && html`<p class="small muted">${t('hub.tpl.local', 'Signed out, your templates stay on this computer. Sign in to sync and share them – they come along.')}</p>`}
     ${mine.data?.offline && own && html`<p class="warning info small">${t('hub.tpl.offline', 'Offline – these are your templates as last seen; changes wait until you’re back online.')}</p>`}
+    ${mine.data?.setup && own && html`<p class="warning info small">${t('tpl.setupNote', 'Templates saved to your account show up here once you’ve set up the Community.')}</p>`}
     ${loading ? html`<${HubState} />` : error ? html`<${HubState} kind="error" error=${error} onRetry=${() => reloadAll()} />`
       : !(list || []).length ? html`<${Empty} icon="scroll" title=${own ? t('hub.tpl.noneMine', 'No templates yet') : t('hub.tpl.noneHere', 'Nothing here yet')}
           text=${own ? t('hub.tpl.noneMineText', 'Save the rules of a run in the new-run wizard, or make one here. Others’ templates can be saved as a copy.') : t('hub.tpl.noneHereText', 'Shared templates show up here once people share them.')}>

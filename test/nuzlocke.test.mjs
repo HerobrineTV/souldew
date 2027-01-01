@@ -299,9 +299,14 @@ test('loading an older savestate (fewer badges) does not announce or judge a bad
   R.applySnapshot(d, SOLO, 4, 'p1', { source: 'live', party: [mon({ level: 8 })], badges: 1 });
   const badgeFeed = () => R.feedList(d).filter((f) => f.type === 'badge').length;
   assert.equal(badgeFeed(), 1);
-  // an older state: badge 1 not won yet there – the cap follows the game as it is now
+  const after1 = R.levelCap(d, SOLO, 'p1');
+  assert.notEqual(after1.boss.key, R.levelCap(mkDoc(), SOLO, 'p1').boss.key);
+  // an older state: badge 1 not won yet there – the cap stays where the most badges seen put it (badges never go down
+  // in a game; #126: a stale read of an older save moved the cap 60 ↔ 42 every few seconds)
   R.applySnapshot(d, SOLO, 4, 'p1', { source: 'live', party: [mon({ level: 30 })], badges: 0 });
-  assert.equal(R.levelCap(d, SOLO, 'p1').boss.key, R.levelCap(mkDoc(), SOLO, 'p1').boss.key);
+  assert.equal(R.levelCap(d, SOLO, 'p1').boss.key, after1.boss.key);
+  assert.equal(R.levelCap(d, SOLO, 'p1').cap, after1.cap);
+  assert.equal(R.badgesOf(R.live(d, 'p1')), 1);
   // back to the newer state: the same badge again is no news and no rule break
   R.applySnapshot(d, SOLO, 4, 'p1', { source: 'live', party: [mon({ level: 30 })], badges: 1 });
   assert.equal(badgeFeed(), 1);
