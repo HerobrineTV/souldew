@@ -37,7 +37,8 @@ if (process.argv.includes('--publish')) {
   if (!existsSync(file)) throw new Error(`${file} is missing – build it first`);
   if (git('status', '--porcelain')) throw new Error('uncommitted changes – the release must match a commit');
   const commit = git('rev-parse', 'HEAD');
-  const notes = `souldew ${version} with the fork's changes (build ${build}).\n\n- **Area map, auto-box and partners in Black 2/White 2** on top of souldew ${version}.`;
+  const news = readFileSync(join(root, 'CHANGELOG.md'), 'utf8').split(/^## /m).find((x) => x.startsWith(`${version}\n`))?.slice(version.length).trim() || '';
+  const notes = `souldew ${version} with the fork's changes (build ${build}): area map, auto-box and partners in Black 2/White 2.\n\n${news}`.slice(0, 19000);
   run('gh', ['release', 'create', tag, file, '--repo', repo, '--target', commit, '--title', `souldew ${version} – Fork ${build}`, '--notes', notes]);
 } else {
   for (const s of ['check-pinned-keys.mjs', 'build-ctr.mjs', 'build-native.mjs']) run(process.execPath, [join('scripts', s), ...(s.startsWith('build') ? ['--check'] : [])]);

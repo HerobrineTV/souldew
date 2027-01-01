@@ -1,0 +1,137 @@
+name: Fork sync
+
+# Only for the fork's branch fork-build – never part of a pull request to souldewapp/souldew.
+#
+# Every three hours: has souldew published a new release? Then it is merged into main and main into fork-build, tested,
+# built and smoke-tested, and only when all of that worked are both branches pushed and the fork's release published
+# (installed fork builds find it: electron/fork.mjs). A conflict or a failing test stops it with nothing changed –
+# GitHub mails the owner about the failed run – and it has to be merged by hand.
+# The same run publishes a build made by hand: raise updates.fork.build in package.json on fork-build and push.
+#
+# Scheduled workflows run from the default branch only: it is fork-build in the fork.
+
+on:
+  schedule:
+    - cron: '23 */3 * * *'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Test and build only – push and publish nothing
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fork-sync
+  cancel-in-progress: false
+
+env:
+  UPSTREAM: souldewapp/souldew
+
+jobs:
+  check:
+    if: github.repository == 'HerobrineTV/souldew'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      go: ${{ steps.plan.outputs.go }}
+      tag: ${{ steps.plan.outputs.tag }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: fork-build
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Is there anything to do?
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DRY: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
+        run: |
+          set -euo pipefail
+          tag=$(gh api "repos/$UPSTREAM/releases/latest" --jq .tag_name)
+          [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::Unexpected release tag"; exit 1; }
+          git fetch -q "https://github.com/$UPSTREAM.git" "+refs/tags/$tag:refs/tags/$tag"
+          go=false
+          if ! git merge-base --is-ancestor "$tag" HEAD; then
+            go=true; echo "souldew $tag is new"
+          else
+            mine=$(node -p "const p=require('./package.json'); 'fork-v'+p.version+'-'+p.updates.fork.build")
+            # (only "not found" means missing – any other error stops the run)
+            if ! out=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$mine" 2>&1); then
+              grep -q 'HTTP 404' <<<"$out" || { echo "::error::$out"; exit 1; }
+              go=true; echo "$mine isn't published yet"
+            fi
+          fi
+          if [ "$DRY" = true ]; then go=true; fi
+          echo "go=$go" >> "$GITHUB_OUTPUT"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "souldew $tag, go=$go" >> "$GITHUB_STEP_SUMMARY"
+
+  build:
+    needs: check
+    if: needs.check.outputs.go == 'true'
+    runs-on: windows-latest
+    timeout-minutes: 90
+    permissions:
+      contents: write # (the two branches and the release – only the last step gets the token)
+    defaults:
+      run:
+        shell: bash
+    env:
+      TAG: ${{ needs.check.outputs.tag }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: fork-build
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+      - name: Merge souldew's release into main, main into fork-build
+        run: | # (from a copy: the script isn't on main, which it checks out in between)
+          cp scripts/fork-merge.sh "$RUNNER_TEMP/fork-merge.sh"
+          bash "$RUNNER_TEMP/fork-merge.sh" "$TAG"
+      - run: npm ci
+      - run: npm run lint
+      - name: Tests
+        run: node scripts/fork-test.mjs
+      - name: The 3DS and fast player parts, from souldew's own installer
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          # they are built from native/: only right as long as the fork changes nothing there
+          git diff --quiet "$TAG" HEAD -- native scripts/build-ctr.mjs scripts/build-native.mjs || { echo "::error::The fork changes native/ – its parts have to be built"; exit 1; }
+          exe="souldew-${TAG#v}-win-x64-setup.exe"
+          dir="$RUNNER_TEMP/official"; mkdir -p "$dir"; cd "$dir"
+          gh release download "$TAG" -R "$UPSTREAM" -p "$exe"
+          want=$(gh api "repos/$UPSTREAM/releases/tags/$TAG" --jq ".assets[]|select(.name==\"$exe\")|.digest")
+          [ "$want" = "sha256:$(sha256sum "$exe" | cut -d' ' -f1)" ] || { echo "::error::Wrong SHA-256"; exit 1; }
+          7z e -y "$exe" '$PLUGINSDIR/app-64.7z' > /dev/null
+          7z x -y app-64.7z 'resources/tools/ctr' 'resources/tools/native' > /dev/null
+          mkdir -p "$GITHUB_WORKSPACE/tools/ctr" "$GITHUB_WORKSPACE/tools/native"
+          cp -r resources/tools/ctr/win32-x64 "$GITHUB_WORKSPACE/tools/ctr/"
+          cp -r resources/tools/native/win32-x64 "$GITHUB_WORKSPACE/tools/native/"
+      - name: Build the installer
+        run: node scripts/fork-release.mjs
+      - name: Smoke test
+        run: node scripts/smoke-app.mjs dist/win-unpacked/souldew.exe
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: github.event_name == 'workflow_dispatch' && inputs.dry_run
+        with:
+          name: souldew-fork-installer
+          path: dist/souldew-*-fork.*-win-x64-setup.exe
+          if-no-files-found: error
+          retention-days: 3
+      - name: Push both branches and publish
+        if: github.event_name != 'workflow_dispatch' || !inputs.dry_run
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          git push --atomic "https://x-access-token:$GH_TOKEN@github.com/$GITHUB_REPOSITORY.git" main fork-build
+          node scripts/fork-release.mjs --publish
